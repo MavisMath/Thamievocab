@@ -16,7 +16,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="vi" className={`${nunito.variable} h-full antialiased`}>
+    <html
+      lang="vi"
+      suppressHydrationWarning
+      className={`${nunito.variable} h-full antialiased`}
+    >
       <body className="min-h-full flex flex-col bg-[#FFFBF5] text-[#3E2723] font-sans selection:bg-[#E5A93C]/30">
         {children}
       </body>

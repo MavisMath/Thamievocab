@@ -10,6 +10,7 @@ export interface VocabItem {
   id: string;
   stage: VocabStage;
   category: string;
+  root?: string;
   word: string;
   ipa: string;
   meaning: string;
