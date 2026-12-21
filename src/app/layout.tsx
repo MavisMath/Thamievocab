@@ -13,8 +13,9 @@ export const metadata: Metadata = {
   description:
     "Học gốc từ tiếng Anh và từ ghép Oxford 3000 theo phương pháp Mavis: âm thanh bựa, tách mảnh Lego và câu chuyện ngữ cảnh.",
   icons: {
-    icon: "/images/thamiemavis-logo.png",
-    apple: "/images/thamiemavis-logo.png",
+    icon: "/images/thamiemavis-logo.png?v=2",
+    shortcut: "/images/thamiemavis-logo.png?v=2",
+    apple: "/images/thamiemavis-logo.png?v=2",
   },
 };
 
