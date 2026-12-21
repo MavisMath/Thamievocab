@@ -1227,7 +1227,147 @@ export function StudyLoopModal({
             </div>
           )}
 
-          {!isReviewMode && step === 2 && (
+          {!isReviewMode && step === 2 && item.stage === "roots" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xl font-black text-[#3E2723]">
+                    Bước 2: Kiểm tra nghĩa gốc
+                  </h3>
+                  <p className="mt-0.5 text-sm font-semibold text-[#3E2723]/75">
+                    {round2 === 1
+                      ? "Vòng A (Gốc Anh → Nghĩa Việt): Chọn đúng nghĩa tiếng Việt cốt lõi của gốc từ."
+                      : "Vòng B (Nghĩa Việt → Gốc Anh): Chọn đúng gốc từ tiếng Anh tương ứng với nghĩa."}
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#FDF1F2] px-3 py-1 text-xs font-black text-[#D9777F]">
+                  {round2 === 1 ? "Vòng A / 2" : "Vòng B / 2"}
+                </span>
+              </div>
+
+              {/* Prompt Card for Root Quiz */}
+              <div className="rounded-2xl border-2 border-dashed border-[#E6D6C3] bg-[#FFFBF5] p-5 text-center">
+                {round2 === 1 ? (
+                  <div className="space-y-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-[#D9777F]">
+                      Gốc từ tiếng Anh
+                    </span>
+                    <div className="flex items-center justify-center gap-3">
+                      <span className="text-4xl font-black tracking-tight text-[#3E2723]">
+                        {item.word}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick();
+                          speakEnglish(item.word, 0.9);
+                        }}
+                        aria-label="Phát âm gốc từ"
+                        className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[#FFF3DE] text-[#3E2723] transition hover:bg-[#E5A93C]"
+                      >
+                        <Volume2 className="h-5 w-5" />
+                      </button>
+                    </div>
+                    <p className="text-sm font-bold text-[#D9777F]">
+                      {item.ipa}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-black uppercase tracking-wider text-[#D9777F]">
+                      Nghĩa gốc tiếng Việt
+                    </span>
+                    <p className="text-2xl font-black text-[#3E2723]">
+                      &quot;{item.meaning}&quot;
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {quizOptions.map((option, idx) => {
+                  const isSelected = selectedOptionId === option.id;
+                  const isCorrectChoice = option.id === item.id;
+                  let stateStyle =
+                    "border-[#EADFD2] border-b-[#DCCBB8] bg-white hover:border-[#E5A93C]";
+
+                  if (isSelected && round2Status === "correct") {
+                    stateStyle =
+                      "border-[#62B576] border-b-[#469A5B] bg-[#EAF7EC] text-[#2D7A43]";
+                  } else if (isSelected && round2Status === "wrong") {
+                    stateStyle =
+                      "border-[#D9777F] border-b-[#B85760] bg-[#FDF1F2] text-[#B84650]";
+                  } else if (round2Status === "correct" && isCorrectChoice) {
+                    stateStyle =
+                      "border-[#62B576] border-b-[#469A5B] bg-[#EAF7EC]";
+                  }
+
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      disabled={round2Status === "correct"}
+                      onClick={() => handleSelectRound2Option(option.id)}
+                      className={`flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-b-4 p-4 text-left font-extrabold transition ${stateStyle}`}
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FFF3DE] text-xs font-black text-[#3E2723]">
+                        {String.fromCharCode(65 + idx)}
+                      </span>
+                      <span className="text-sm sm:text-base">
+                        {round2 === 1 ? option.meaning : option.word}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {round2Status === "wrong" && (
+                <div className="rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] px-4 py-3 text-sm font-bold text-[#B84650]">
+                  Chưa đúng rồi! Hãy nhớ lại mẹo Mavis (nút ? ở góc trên) và chọn lại nhé.
+                </div>
+              )}
+
+              {round2Status === "correct" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CBE7D0] bg-[#F2FBF4] p-4">
+                  <div className="flex items-center gap-2 text-sm font-black text-[#2D7A43]">
+                    <CheckCircle2 className="h-5 w-5" />
+                    <span>
+                      {round2 === 1
+                        ? "Chính xác! Tiếp tục Vòng B (Nghĩa Việt → Gốc Anh)."
+                        : "Tuyệt vời! Bạn đã thuộc chắc nghĩa của gốc từ này."}
+                    </span>
+                  </div>
+
+                  {round2 === 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick();
+                        setRound2(2);
+                        setSelectedOptionId(null);
+                        setRound2Status("idle");
+                      }}
+                      className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                    >
+                      <span>Qua Vòng B</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => goToStep(3)}
+                      className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                    >
+                      <span>Sang Bước 3</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isReviewMode && step === 2 && item.stage !== "roots" && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>

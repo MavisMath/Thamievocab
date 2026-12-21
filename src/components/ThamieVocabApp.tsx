@@ -964,7 +964,7 @@ export function ThamieVocabApp() {
                           )}
                         </div>
 
-                        <p className="mt-2 line-clamp-2 text-sm font-bold text-[#3E2723]/85">
+                        <p className="mt-2.5 rounded-2xl border border-[#F4ECE1] bg-[#FFFBF5] px-3 py-2 text-base font-black text-[#3E2723]">
                           {fam.rootUnit.meaning}
                         </p>
                       </div>

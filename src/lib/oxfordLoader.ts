@@ -134,8 +134,8 @@ export function groupRootFamilies(words: WordUnit[]): RootFamily[] {
       mavisTip: {
         funnySound: meta.funnySound,
         legoBreakdown: sampleNames
-          ? `Gốc ${meta.root} (${meta.meaning}) xuất hiện trong: ${sampleNames}`
-          : `Gốc ${meta.root} mang nghĩa cốt lõi: ${meta.meaning}`,
+          ? `Gốc ${meta.root} = ${meta.meaning} (từ ghép: ${sampleNames})`
+          : `Gốc ${meta.root} = ${meta.meaning}`,
         story: meta.story,
       },
       contextSentence: sampleNames
