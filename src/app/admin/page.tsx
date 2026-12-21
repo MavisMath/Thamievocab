@@ -32,7 +32,6 @@ import {
   fetchAdminStats,
   type AdminStats,
 } from "@/lib/firestoreSync";
-import { ThamieLogo } from "@/components/ThamieLogo";
 
 function splitCsvLine(line: string): string[] {
   const result: string[] = [];
@@ -275,13 +274,20 @@ export default function AdminPage() {
       <header className="border-b border-[#EFE4D6] bg-white">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <ThamieLogo className="h-9 w-9" />
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#131722] p-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/images/thamiemavis-logo.png"
+                alt="ThamieMavis Logo"
+                className="h-full w-full object-contain"
+              />
+            </div>
             <div>
               <span className="block text-base font-black text-[#3E2723]">
                 Thamie Vocab Admin
               </span>
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#D9777F]">
-                Oxford 3000 Management
+              <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#D9777F]">
+                THAMIEMAVIS ECOSYSTEM
               </span>
             </div>
           </div>

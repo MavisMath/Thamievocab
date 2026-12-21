@@ -9,14 +9,23 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import type { WordUnit } from "@/data/vocabSeed";
-import type { SrsMap } from "@/lib/srs";
+import {
+  normalizeUserProfile,
+  type CustomMavisMap,
+  type UserProfile,
+} from "@/lib/personalization";
+import { normalizeSrsMap, type SrsMap } from "@/utils/srsEngine";
 import { getFirebaseDb } from "@/lib/firebase";
 
 export interface UserProgressPayload {
   srsMap: SrsMap;
   streak: number;
   lastPracticeDate: string;
+  dailyCompletedCount: number;
+  dailyCompletedDate: string;
   customWords: WordUnit[];
+  customMavisTips: CustomMavisMap;
+  profile: UserProfile;
 }
 
 function mergeSrsMaps(localMap: SrsMap, cloudMap: SrsMap): SrsMap {
@@ -25,9 +34,9 @@ function mergeSrsMaps(localMap: SrsMap, cloudMap: SrsMap): SrsMap {
     const cloudRec = merged[id];
     if (
       !cloudRec ||
-      localRec.level > cloudRec.level ||
-      (localRec.level === cloudRec.level &&
-        localRec.lastReviewedAt > cloudRec.lastReviewedAt)
+      localRec.lastReviewedAt > cloudRec.lastReviewedAt ||
+      (localRec.lastReviewedAt === cloudRec.lastReviewedAt &&
+        localRec.stage > cloudRec.stage)
     ) {
       merged[id] = localRec;
     }
@@ -49,6 +58,13 @@ function mergeWordLists(
   return Array.from(map.values());
 }
 
+function mergeCustomMavis(
+  localTips: CustomMavisMap,
+  cloudTips: CustomMavisMap
+): CustomMavisMap {
+  return { ...cloudTips, ...localTips };
+}
+
 export async function syncUserProgressOnLogin(
   user: User,
   localState: UserProgressPayload
@@ -56,46 +72,107 @@ export async function syncUserProgressOnLogin(
   const db = getFirebaseDb();
   if (!db) return localState;
 
-  const userRef = doc(db, "users", user.uid);
-  const snap = await getDoc(userRef);
+  const userRootRef = doc(db, "users", user.uid);
+  const profileRef = doc(db, "users", user.uid, "profile", "main");
+  const vocabProgressRef = doc(db, "users", user.uid, "vocabProgress", "main");
 
-  let merged = localState;
+  const [rootSnap, profileSnap, progressSnap] = await Promise.all([
+    getDoc(userRootRef),
+    getDoc(profileRef),
+    getDoc(vocabProgressRef),
+  ]);
 
-  if (snap.exists()) {
-    const data = snap.data() as Partial<UserProgressPayload>;
-    const cloudSrs = data.srsMap ?? {};
-    const cloudWords = Array.isArray(data.customWords) ? data.customWords : [];
-    const cloudStreak = typeof data.streak === "number" ? data.streak : 1;
-    const cloudLastDate =
-      typeof data.lastPracticeDate === "string" ? data.lastPracticeDate : "";
+  let cloudSrs: SrsMap = {};
+  let cloudWords: WordUnit[] = [];
+  let cloudMavis: CustomMavisMap = {};
+  let cloudStreak = 1;
+  let cloudLastDate = "";
+  let cloudDailyCount = 0;
+  let cloudDailyDate = "";
+  let cloudProfile: UserProfile | null = null;
 
-    merged = {
-      srsMap: mergeSrsMaps(localState.srsMap, cloudSrs),
-      customWords: mergeWordLists(localState.customWords, cloudWords),
-      streak: Math.max(localState.streak, cloudStreak),
-      lastPracticeDate:
-        localState.lastPracticeDate > cloudLastDate
-          ? localState.lastPracticeDate
-          : cloudLastDate,
-    };
+  if (rootSnap.exists()) {
+    const rootData = rootSnap.data() as Partial<UserProgressPayload>;
+    cloudSrs = normalizeSrsMap(rootData.srsMap);
+    cloudWords = Array.isArray(rootData.customWords) ? rootData.customWords : [];
+    cloudStreak = typeof rootData.streak === "number" ? rootData.streak : 1;
+    cloudLastDate =
+      typeof rootData.lastPracticeDate === "string"
+        ? rootData.lastPracticeDate
+        : "";
   }
 
-  await setDoc(
-    userRef,
-    {
-      uid: user.uid,
-      email: user.email ?? "",
-      displayName: user.displayName ?? "",
-      photoURL: user.photoURL ?? "",
-      srsMap: merged.srsMap,
-      streak: merged.streak,
-      lastPracticeDate: merged.lastPracticeDate,
-      customWords: merged.customWords,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  if (profileSnap.exists()) {
+    const pData = profileSnap.data() as {
+      profile?: unknown;
+      streak?: number;
+      lastPracticeDate?: string;
+      dailyCompletedCount?: number;
+      dailyCompletedDate?: string;
+    };
+    if (pData.profile) {
+      cloudProfile = normalizeUserProfile(pData.profile);
+    }
+    if (typeof pData.streak === "number") cloudStreak = pData.streak;
+    if (typeof pData.lastPracticeDate === "string")
+      cloudLastDate = pData.lastPracticeDate;
+    if (typeof pData.dailyCompletedCount === "number")
+      cloudDailyCount = pData.dailyCompletedCount;
+    if (typeof pData.dailyCompletedDate === "string")
+      cloudDailyDate = pData.dailyCompletedDate;
+  }
 
+  if (progressSnap.exists()) {
+    const vData = progressSnap.data() as {
+      srsMap?: unknown;
+      customWords?: WordUnit[];
+      customMavisTips?: CustomMavisMap;
+    };
+    cloudSrs = mergeSrsMaps(cloudSrs, normalizeSrsMap(vData.srsMap));
+    if (Array.isArray(vData.customWords)) {
+      cloudWords = mergeWordLists(cloudWords, vData.customWords);
+    }
+    if (vData.customMavisTips && typeof vData.customMavisTips === "object") {
+      cloudMavis = vData.customMavisTips;
+    }
+  }
+
+  const mergedProfile =
+    cloudProfile && cloudProfile.onboardingDone
+      ? cloudProfile
+      : localState.profile.onboardingDone
+      ? localState.profile
+      : cloudProfile ?? {
+          ...localState.profile,
+          nickname: user.displayName || localState.profile.nickname,
+        };
+
+  const mergedDailyDate =
+    localState.dailyCompletedDate >= cloudDailyDate
+      ? localState.dailyCompletedDate
+      : cloudDailyDate;
+  const mergedDailyCount =
+    localState.dailyCompletedDate === cloudDailyDate
+      ? Math.max(localState.dailyCompletedCount, cloudDailyCount)
+      : localState.dailyCompletedDate > cloudDailyDate
+      ? localState.dailyCompletedCount
+      : cloudDailyCount;
+
+  const merged: UserProgressPayload = {
+    srsMap: mergeSrsMaps(normalizeSrsMap(localState.srsMap), cloudSrs),
+    customWords: mergeWordLists(localState.customWords, cloudWords),
+    customMavisTips: mergeCustomMavis(localState.customMavisTips, cloudMavis),
+    streak: Math.max(localState.streak, cloudStreak),
+    lastPracticeDate:
+      localState.lastPracticeDate > cloudLastDate
+        ? localState.lastPracticeDate
+        : cloudLastDate,
+    dailyCompletedCount: mergedDailyCount,
+    dailyCompletedDate: mergedDailyDate,
+    profile: mergedProfile,
+  };
+
+  await saveUserProgressToCloud(user, merged);
   return merged;
 }
 
@@ -106,22 +183,46 @@ export async function saveUserProgressToCloud(
   const db = getFirebaseDb();
   if (!db) return;
 
-  const userRef = doc(db, "users", user.uid);
-  await setDoc(
-    userRef,
-    {
-      uid: user.uid,
-      email: user.email ?? "",
-      displayName: user.displayName ?? "",
-      photoURL: user.photoURL ?? "",
-      srsMap: state.srsMap,
-      streak: state.streak,
-      lastPracticeDate: state.lastPracticeDate,
-      customWords: state.customWords,
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const userRootRef = doc(db, "users", user.uid);
+  const profileRef = doc(db, "users", user.uid, "profile", "main");
+  const vocabProgressRef = doc(db, "users", user.uid, "vocabProgress", "main");
+
+  await Promise.all([
+    setDoc(
+      userRootRef,
+      {
+        uid: user.uid,
+        email: user.email ?? "",
+        displayName: state.profile.nickname || user.displayName || "",
+        photoURL: user.photoURL ?? "",
+        customWords: state.customWords,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    setDoc(
+      profileRef,
+      {
+        profile: state.profile,
+        streak: state.streak,
+        lastPracticeDate: state.lastPracticeDate,
+        dailyCompletedCount: state.dailyCompletedCount,
+        dailyCompletedDate: state.dailyCompletedDate,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    setDoc(
+      vocabProgressRef,
+      {
+        srsMap: state.srsMap,
+        customWords: state.customWords,
+        customMavisTips: state.customMavisTips,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+  ]);
 }
 
 export async function fetchOxfordCatalogFromCloud(): Promise<WordUnit[]> {
@@ -146,7 +247,6 @@ export async function batchImportOxfordCatalog(
   if (!db || items.length === 0) return 0;
 
   let imported = 0;
-  // Firestore writeBatch limit is 500 ops per batch
   for (let i = 0; i < items.length; i += 400) {
     const chunk = items.slice(i, i + 400);
     const batch = writeBatch(db);

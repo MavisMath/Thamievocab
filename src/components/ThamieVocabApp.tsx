@@ -9,11 +9,10 @@ import {
 } from "firebase/auth";
 import {
   ArrowRight,
-  BookOpen,
-  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   KeyRound,
   Layers,
   Loader2,
@@ -21,10 +20,12 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Target,
   X,
 } from "lucide-react";
 import {
   OXFORD_TOPICS,
+  type MavisMemoryTip,
   type OxfordTopic,
   type VocabStage,
   type WordUnit,
@@ -43,24 +44,47 @@ import {
   getOxfordWordUnits,
   groupRootFamilies,
   OXFORD_8_TOPICS,
+  ROOT_CATEGORIES,
   type RootFamily,
 } from "@/lib/oxfordLoader";
 import {
-  advanceSrsRecord,
-  getLocalDateKey,
-  isWordDue,
+  DEFAULT_USER_PROFILE,
+  getPreferredTopicSet,
+  normalizeUserProfile,
+  type CustomMavisMap,
+  type UserProfile,
+} from "@/lib/personalization";
+import { getLocalDateKey } from "@/lib/srs";
+import {
+  playClick,
+  playLevelUp,
+  SFX_STORAGE_KEY,
+} from "@/utils/soundEffects";
+import {
+  applyReviewResultSrs,
+  completeNewWordSrs,
+  formatCountdown,
+  formatShortRemaining,
+  isWordDueAt,
+  normalizeSrsMap,
+  SRS_MAX_STAGE,
   type SrsMap,
-} from "@/lib/srs";
+} from "@/utils/srsEngine";
 import { Header } from "./Header";
+import { PersonalizationModal } from "./PersonalizationModal";
 import { GEMINI_KEY_STORAGE, SettingsModal } from "./SettingsModal";
 import { StudyLoopModal } from "./StudyLoopModal";
 
 const STORAGE_KEYS = {
   SRS: "thamie_vocab_srs_v1",
   CUSTOM_WORDS: "thamie_vocab_custom_words_v1",
+  CUSTOM_MAVIS: "thamie_vocab_mavis_v1",
+  PROFILE: "thamie_vocab_profile_v1",
   STREAK: "thamie_vocab_streak_v1",
   LAST_PRACTICE_DATE: "thamie_vocab_last_date_v1",
-  SFX: "thamie_vocab_sfx_v1",
+  DAILY_COUNT: "thamie_vocab_daily_count_v1",
+  DAILY_DATE: "thamie_vocab_daily_date_v1",
+  SFX: SFX_STORAGE_KEY,
 };
 
 const STORAGE_EVENT = "thamie-vocab-storage";
@@ -91,8 +115,15 @@ export function ThamieVocabApp() {
   const [reviewQueue, setReviewQueue] = useState<string[] | null>(null);
   const [reviewIndex, setReviewIndex] = useState(0);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [personalizationOpen, setPersonalizationOpen] = useState<boolean | null>(
+    null
+  );
 
-  // Tab 1: Selected root family drawer/modal
+  // Live clock for 14-milestone SRS countdown (0 during SSR)
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  // Tab 1: Selected root family modal + 4-category filter
+  const [rootCategoryFilter, setRootCategoryFilter] = useState<string>("all");
   const [activeRootFamily, setActiveRootFamily] = useState<RootFamily | null>(
     null
   );
@@ -117,6 +148,16 @@ export function ThamieVocabApp() {
     message: string;
   } | null>(null);
 
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now());
+    const initTimer = setTimeout(tick, 0);
+    const interval = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, []);
+
   const srsRaw = useSyncExternalStore(
     subscribeStorage,
     () => readStorage(STORAGE_KEYS.SRS, "{}"),
@@ -129,10 +170,34 @@ export function ThamieVocabApp() {
     () => "[]"
   );
 
+  const customMavisRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => readStorage(STORAGE_KEYS.CUSTOM_MAVIS, "{}"),
+    () => "{}"
+  );
+
+  const profileRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => readStorage(STORAGE_KEYS.PROFILE, ""),
+    () => "SSR"
+  );
+
   const streakRaw = useSyncExternalStore(
     subscribeStorage,
     () => readStorage(STORAGE_KEYS.STREAK, "1"),
     () => "1"
+  );
+
+  const dailyCountRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => readStorage(STORAGE_KEYS.DAILY_COUNT, "0"),
+    () => "0"
+  );
+
+  const dailyDateRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => readStorage(STORAGE_KEYS.DAILY_DATE, ""),
+    () => ""
   );
 
   const geminiApiKey = useSyncExternalStore(
@@ -155,33 +220,57 @@ export function ThamieVocabApp() {
 
   const srsMap: SrsMap = useMemo(() => {
     try {
-      const parsed = JSON.parse(srsRaw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as SrsMap;
-      }
+      return normalizeSrsMap(JSON.parse(srsRaw));
     } catch {
-      // Ignore parse errors
+      return {};
     }
-    return {};
   }, [srsRaw]);
 
   const customWords: WordUnit[] = useMemo(() => {
     try {
       const parsed = JSON.parse(customWordsRaw);
-      if (Array.isArray(parsed)) {
-        return parsed as WordUnit[];
-      }
+      if (Array.isArray(parsed)) return parsed as WordUnit[];
     } catch {
       // Ignore parse errors
     }
     return [];
   }, [customWordsRaw]);
 
+  const customMavisTips: CustomMavisMap = useMemo(() => {
+    try {
+      const parsed = JSON.parse(customMavisRaw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as CustomMavisMap;
+      }
+    } catch {
+      // Ignore parse errors
+    }
+    return {};
+  }, [customMavisRaw]);
+
+  const userProfile: UserProfile = useMemo(() => {
+    if (!profileRaw || profileRaw === "SSR") return DEFAULT_USER_PROFILE;
+    try {
+      return normalizeUserProfile(JSON.parse(profileRaw));
+    } catch {
+      return DEFAULT_USER_PROFILE;
+    }
+  }, [profileRaw]);
+
+  // Show onboarding automatically on first visit (client-only)
+  const showPersonalizationModal =
+    personalizationOpen !== null
+      ? personalizationOpen
+      : profileRaw !== "SSR" && !userProfile.onboardingDone;
+
   const sfxEnabled = sfxRaw !== "false";
 
   const parsedStreak = Number(streakRaw);
   const streak =
     !Number.isNaN(parsedStreak) && parsedStreak >= 0 ? parsedStreak : 1;
+
+  const dailyCompletedToday =
+    todayKey && dailyDateRaw === todayKey ? Number(dailyCountRaw) || 0 : 0;
 
   useEffect(() => {
     const auth = getFirebaseAuth();
@@ -192,24 +281,49 @@ export function ThamieVocabApp() {
       if (!currentUser) return;
 
       try {
-        const localSrs = JSON.parse(readStorage(STORAGE_KEYS.SRS, "{}")) as SrsMap;
+        const localSrs = normalizeSrsMap(
+          JSON.parse(readStorage(STORAGE_KEYS.SRS, "{}"))
+        );
         const localWords = JSON.parse(
           readStorage(STORAGE_KEYS.CUSTOM_WORDS, "[]")
         ) as WordUnit[];
+        const localMavis = JSON.parse(
+          readStorage(STORAGE_KEYS.CUSTOM_MAVIS, "{}")
+        ) as CustomMavisMap;
+        const localProfileRaw = readStorage(STORAGE_KEYS.PROFILE, "");
+        const localProfile = localProfileRaw
+          ? normalizeUserProfile(JSON.parse(localProfileRaw))
+          : DEFAULT_USER_PROFILE;
         const localStreak = Number(readStorage(STORAGE_KEYS.STREAK, "1")) || 1;
         const localLastDate = readStorage(STORAGE_KEYS.LAST_PRACTICE_DATE, "");
+        const localDailyCount =
+          Number(readStorage(STORAGE_KEYS.DAILY_COUNT, "0")) || 0;
+        const localDailyDate = readStorage(STORAGE_KEYS.DAILY_DATE, "");
 
         const merged = await syncUserProgressOnLogin(currentUser, {
           srsMap: localSrs,
           customWords: Array.isArray(localWords) ? localWords : [],
+          customMavisTips:
+            localMavis && typeof localMavis === "object" ? localMavis : {},
           streak: localStreak,
           lastPracticeDate: localLastDate,
+          dailyCompletedCount: localDailyCount,
+          dailyCompletedDate: localDailyDate,
+          profile: localProfile,
         });
 
         localStorage.setItem(STORAGE_KEYS.SRS, JSON.stringify(merged.srsMap));
         localStorage.setItem(
           STORAGE_KEYS.CUSTOM_WORDS,
           JSON.stringify(merged.customWords)
+        );
+        localStorage.setItem(
+          STORAGE_KEYS.CUSTOM_MAVIS,
+          JSON.stringify(merged.customMavisTips)
+        );
+        localStorage.setItem(
+          STORAGE_KEYS.PROFILE,
+          JSON.stringify(merged.profile)
         );
         localStorage.setItem(STORAGE_KEYS.STREAK, String(merged.streak));
         if (merged.lastPracticeDate) {
@@ -218,9 +332,19 @@ export function ThamieVocabApp() {
             merged.lastPracticeDate
           );
         }
+        if (merged.dailyCompletedDate) {
+          localStorage.setItem(
+            STORAGE_KEYS.DAILY_DATE,
+            merged.dailyCompletedDate
+          );
+          localStorage.setItem(
+            STORAGE_KEYS.DAILY_COUNT,
+            String(merged.dailyCompletedCount)
+          );
+        }
         window.dispatchEvent(new Event(STORAGE_EVENT));
       } catch {
-        // Ignore cloud sync errors and keep local trial data working
+        // Ignore cloud sync errors
       }
     });
 
@@ -240,7 +364,6 @@ export function ThamieVocabApp() {
 
   const oxfordWords = useMemo(() => getOxfordWordUnits(), []);
 
-  // All compound/vocabulary words (Oxford 3000 + Cloud catalog + AI custom)
   const compoundWords = useMemo(() => {
     const map = new Map<string, WordUnit>();
     for (const item of oxfordWords) map.set(item.id, item);
@@ -249,13 +372,16 @@ export function ThamieVocabApp() {
     return Array.from(map.values());
   }, [catalogWords, customWords, oxfordWords]);
 
-  // Tab 1: Group roots (root !== "NONE") sorted by compound count descending
   const rootFamilies = useMemo(
     () => groupRootFamilies(compoundWords),
     [compoundWords]
   );
 
-  // Combined pool for modal lookup & distractors
+  const filteredRootFamilies = useMemo(() => {
+    if (rootCategoryFilter === "all") return rootFamilies;
+    return rootFamilies.filter((f) => f.category === rootCategoryFilter);
+  }, [rootCategoryFilter, rootFamilies]);
+
   const allItems = useMemo(() => {
     const map = new Map<string, WordUnit>();
     for (const fam of rootFamilies) map.set(fam.rootUnit.id, fam.rootUnit);
@@ -264,11 +390,25 @@ export function ThamieVocabApp() {
   }, [compoundWords, rootFamilies]);
 
   const dueItems = useMemo(
-    () => allItems.filter((item) => isWordDue(srsMap[item.id], todayKey)),
-    [allItems, srsMap, todayKey]
+    () => allItems.filter((item) => isWordDueAt(srsMap[item.id], nowMs)),
+    [allItems, nowMs, srsMap]
   );
 
-  // Progress for Oxford 3000
+  const nextUpcoming = useMemo(() => {
+    if (nowMs <= 0) return null;
+    let best: { item: WordUnit; remainingMs: number; stage: number } | null =
+      null;
+    for (const item of allItems) {
+      const rec = srsMap[item.id];
+      if (!rec) continue;
+      const diff = rec.nextReviewAt - nowMs;
+      if (diff > 0 && (!best || diff < best.remainingMs)) {
+        best = { item, remainingMs: diff, stage: rec.stage };
+      }
+    }
+    return best;
+  }, [allItems, nowMs, srsMap]);
+
   const masteredCompoundCount = useMemo(
     () => compoundWords.filter((w) => Boolean(srsMap[w.id])).length,
     [compoundWords, srsMap]
@@ -279,16 +419,27 @@ export function ThamieVocabApp() {
     Math.round((masteredCompoundCount / oxfordGoalTotal) * 1000) / 10
   );
 
-  // Tab 2: Filtered + searched + paginated words
+  const preferredTopicSet = useMemo(
+    () => getPreferredTopicSet(userProfile.preferredDomains),
+    [userProfile.preferredDomains]
+  );
+
+  const orderedTopics = useMemo(() => {
+    const prioritized = OXFORD_8_TOPICS.filter((t) => preferredTopicSet.has(t));
+    const others = OXFORD_8_TOPICS.filter((t) => !preferredTopicSet.has(t));
+    return [...prioritized, ...others];
+  }, [preferredTopicSet]);
+
+  // Tab 2: Filter, prioritize preferred domains to the top, and paginate
   const filteredCompoundWords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return compoundWords.filter((item) => {
+    const filtered = compoundWords.filter((item) => {
       if (topicFilter !== "all" && item.category !== topicFilter) return false;
 
       const srs = srsMap[item.id];
       if (statusFilter === "unlearned" && srs) return false;
-      if (statusFilter === "learning" && (!srs || srs.level >= 2)) return false;
-      if (statusFilter === "mastered" && (!srs || srs.level < 2)) return false;
+      if (statusFilter === "learning" && (!srs || srs.stage >= 6)) return false;
+      if (statusFilter === "mastered" && (!srs || srs.stage < 6)) return false;
 
       if (q) {
         const hay = `${item.word} ${item.meaning} ${item.root ?? ""} ${item.category}`.toLowerCase();
@@ -296,7 +447,21 @@ export function ThamieVocabApp() {
       }
       return true;
     });
-  }, [compoundWords, searchQuery, srsMap, statusFilter, topicFilter]);
+
+    // Push preferred domains to the top
+    return [...filtered].sort((a, b) => {
+      const aPref = preferredTopicSet.has(a.category) ? 0 : 1;
+      const bPref = preferredTopicSet.has(b.category) ? 0 : 1;
+      return aPref - bPref;
+    });
+  }, [
+    compoundWords,
+    preferredTopicSet,
+    searchQuery,
+    srsMap,
+    statusFilter,
+    topicFilter,
+  ]);
 
   const totalPages = Math.max(
     1,
@@ -308,11 +473,39 @@ export function ThamieVocabApp() {
     return filteredCompoundWords.slice(start, start + PAGE_SIZE);
   }, [filteredCompoundWords, safePage]);
 
+  const syncCloudIfLoggedIn = (overrides?: {
+    srsMap?: SrsMap;
+    streak?: number;
+    lastPracticeDate?: string;
+    dailyCompletedCount?: number;
+    dailyCompletedDate?: string;
+    customWords?: WordUnit[];
+    customMavisTips?: CustomMavisMap;
+    profile?: UserProfile;
+  }) => {
+    if (!user) return;
+    saveUserProgressToCloud(user, {
+      srsMap: overrides?.srsMap ?? srsMap,
+      streak: overrides?.streak ?? streak,
+      lastPracticeDate:
+        overrides?.lastPracticeDate ??
+        readStorage(STORAGE_KEYS.LAST_PRACTICE_DATE, ""),
+      dailyCompletedCount:
+        overrides?.dailyCompletedCount ?? dailyCompletedToday,
+      dailyCompletedDate: overrides?.dailyCompletedDate ?? todayKey,
+      customWords: overrides?.customWords ?? customWords,
+      customMavisTips: overrides?.customMavisTips ?? customMavisTips,
+      profile: overrides?.profile ?? userProfile,
+    }).catch(() => {
+      // Keep local state even if offline
+    });
+  };
+
   const handleSignInGoogle = async () => {
     const auth = getFirebaseAuth();
     if (!auth) {
       setAuthNotice(
-        "Chưa cấu hình biến môi trường Firebase (NEXT_PUBLIC_FIREBASE_*). Bạn vẫn có thể học ở chế độ Dùng thử!"
+        "Chưa cấu hình biến môi trường Firebase (NEXT_PUBLIC_FIREBASE_*). Bạn vẫn có thể học ở chế độ Khách!"
       );
       return;
     }
@@ -348,30 +541,68 @@ export function ThamieVocabApp() {
     setReviewQueue(null);
   };
 
-  const syncCloudIfLoggedIn = (nextState: {
-    srsMap: SrsMap;
-    streak: number;
-    lastPracticeDate: string;
-    customWords: WordUnit[];
-  }) => {
-    if (!user) return;
-    saveUserProgressToCloud(user, nextState).catch(() => {
-      // Keep local state even if offline
-    });
+  const handleSaveProfile = (nextProfile: UserProfile) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(nextProfile));
+      window.dispatchEvent(new Event(STORAGE_EVENT));
+    } catch {
+      // Ignore storage errors
+    }
+    setPersonalizationOpen(false);
+    setCurrentPage(1);
+    syncCloudIfLoggedIn({ profile: nextProfile });
   };
 
-  const handleCompleteWord = (id: string) => {
+  const handleClosePersonalization = () => {
+    if (!userProfile.onboardingDone) {
+      const skipped: UserProfile = { ...userProfile, onboardingDone: true };
+      try {
+        localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(skipped));
+        window.dispatchEvent(new Event(STORAGE_EVENT));
+      } catch {
+        // Ignore storage errors
+      }
+      syncCloudIfLoggedIn({ profile: skipped });
+    }
+    setPersonalizationOpen(false);
+  };
+
+  const handleSaveCustomMavis = (id: string, tip: Partial<MavisMemoryTip>) => {
+    const nextTips: CustomMavisMap = {
+      ...customMavisTips,
+      [id]: tip,
+    };
+    try {
+      localStorage.setItem(STORAGE_KEYS.CUSTOM_MAVIS, JSON.stringify(nextTips));
+      window.dispatchEvent(new Event(STORAGE_EVENT));
+    } catch {
+      // Ignore storage errors
+    }
+    syncCloudIfLoggedIn({ customMavisTips: nextTips });
+  };
+
+  const handleCompleteWord = (id: string, passed: boolean = true) => {
+    const currentTime = Date.now();
     const currentDay = todayKey || getLocalDateKey();
     let nextSrs = srsMap;
     let nextStreak = streak;
     let nextLastDate = readStorage(STORAGE_KEYS.LAST_PRACTICE_DATE, "");
+    const nextDailyCount =
+      dailyDateRaw === currentDay ? dailyCompletedToday + 1 : 1;
 
     try {
+      const updatedRecord = reviewQueue
+        ? applyReviewResultSrs(srsMap[id], passed, currentTime)
+        : completeNewWordSrs(currentTime);
+
       nextSrs = {
         ...srsMap,
-        [id]: advanceSrsRecord(srsMap[id], currentDay),
+        [id]: updatedRecord,
       };
       localStorage.setItem(STORAGE_KEYS.SRS, JSON.stringify(nextSrs));
+
+      localStorage.setItem(STORAGE_KEYS.DAILY_DATE, currentDay);
+      localStorage.setItem(STORAGE_KEYS.DAILY_COUNT, String(nextDailyCount));
 
       if (nextLastDate !== currentDay) {
         nextStreak = nextLastDate ? streak + 1 : Math.max(streak, 1);
@@ -389,13 +620,15 @@ export function ThamieVocabApp() {
       srsMap: nextSrs,
       streak: nextStreak,
       lastPracticeDate: nextLastDate,
-      customWords,
+      dailyCompletedCount: nextDailyCount,
+      dailyCompletedDate: currentDay,
     });
 
     if (reviewQueue) {
       if (reviewIndex + 1 < reviewQueue.length) {
         setReviewIndex((prev) => prev + 1);
       } else {
+        playLevelUp();
         setReviewQueue(null);
         setReviewIndex(0);
       }
@@ -418,6 +651,7 @@ export function ThamieVocabApp() {
   };
 
   const handleGenerateLesson = async () => {
+    playClick();
     setIsGenerating(true);
     setGenerateError(null);
 
@@ -444,7 +678,8 @@ export function ThamieVocabApp() {
         setGenerateError({
           code: data.error,
           message:
-            data.message ?? "Không thể tạo thêm bài học lúc này. Vui lòng thử lại.",
+            data.message ??
+            "Không thể tạo thêm bài học lúc này. Vui lòng thử lại.",
         });
         return;
       }
@@ -457,12 +692,7 @@ export function ThamieVocabApp() {
       window.dispatchEvent(new Event(STORAGE_EVENT));
       setActiveStage("compounds");
 
-      syncCloudIfLoggedIn({
-        srsMap,
-        streak,
-        lastPracticeDate: readStorage(STORAGE_KEYS.LAST_PRACTICE_DATE, ""),
-        customWords: nextCustom,
-      });
+      syncCloudIfLoggedIn({ customWords: nextCustom });
     } catch {
       setGenerateError({
         message: "Lỗi kết nối mạng tới máy chủ tạo bài học.",
@@ -474,6 +704,7 @@ export function ThamieVocabApp() {
 
   const handleStartDueReview = () => {
     if (dueItems.length === 0) return;
+    playClick();
     setSelectedId(null);
     setReviewQueue(dueItems.map((item) => item.id));
     setReviewIndex(0);
@@ -481,13 +712,38 @@ export function ThamieVocabApp() {
 
   const activeModalItem = useMemo(() => {
     if (reviewQueue && reviewQueue[reviewIndex]) {
-      return allItems.find((item) => item.id === reviewQueue[reviewIndex]) ?? null;
+      return (
+        allItems.find((item) => item.id === reviewQueue[reviewIndex]) ?? null
+      );
     }
     if (selectedId) {
       return allItems.find((item) => item.id === selectedId) ?? null;
     }
     return null;
   }, [allItems, reviewIndex, reviewQueue, selectedId]);
+
+  const renderSrsBadge = (itemId: string) => {
+    const srs = srsMap[itemId];
+    if (!srs) return null;
+    const due = isWordDueAt(srs, nowMs);
+    const remainingText =
+      nowMs > 0 ? formatShortRemaining(srs.nextReviewAt - nowMs) : "Đã lưu";
+
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-extrabold ${
+          due
+            ? "bg-[#FDF1F2] text-[#B84650]"
+            : "bg-[#EAF7EC] text-[#2D7A43]"
+        }`}
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        <span>
+          Mốc {srs.stage}/{SRS_MAX_STAGE} • {remainingText}
+        </span>
+      </span>
+    );
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FFFBF5] text-[#3E2723]">
@@ -505,6 +761,8 @@ export function ThamieVocabApp() {
         onSaveGeminiKey={handleSaveGeminiKey}
         sfxEnabled={sfxEnabled}
         onToggleSfx={handleToggleSfx}
+        userProfile={userProfile}
+        onOpenPersonalization={() => setPersonalizationOpen(true)}
       />
 
       <main className="flex-1">
@@ -522,18 +780,40 @@ export function ThamieVocabApp() {
             </div>
           )}
 
-          {/* Thanh tiến độ tổng Oxford 3000 */}
+          {/* Thanh tiến độ tổng Oxford 3000 + Mục tiêu ngày + Bộ đếm ngược */}
           <div className="mb-6 rounded-3xl border border-[#EFE4D6] bg-white p-5 shadow-xs">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-black text-[#3E2723]">
-                Tiến độ Oxford 3000:{" "}
-                <span className="text-[#C87D12]">
-                  {masteredCompoundCount} / {oxfordGoalTotal} từ đã thuộc
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-black text-[#3E2723]">
+                  Chào {userProfile.nickname}! Tiến độ Oxford 3000:{" "}
+                  <span className="text-[#C87D12]">
+                    {masteredCompoundCount} / {oxfordGoalTotal} từ đã thuộc
+                  </span>
                 </span>
-              </span>
-              <span className="rounded-full bg-[#FFF3DE] px-3 py-0.5 text-xs font-black text-[#3E2723]">
-                {oxfordProgressPercent}%
-              </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF1F2] px-2.5 py-0.5 text-xs font-black text-[#D9777F]">
+                  <Target className="h-3 w-3" />
+                  Hôm nay: {dailyCompletedToday}/{userProfile.dailyGoal} từ • IELTS{" "}
+                  {userProfile.ieltsBand}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {nextUpcoming && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F3D9B1] bg-[#FFF9EE] px-3 py-0.5 text-xs font-extrabold text-[#3E2723]">
+                    <Clock className="h-3.5 w-3.5 text-[#E5A93C]" />
+                    <span>
+                      Sắp ôn ({nextUpcoming.item.word} • Mốc{" "}
+                      {nextUpcoming.stage}/{SRS_MAX_STAGE}):{" "}
+                      <strong className="font-mono text-[#C87D12]">
+                        {formatCountdown(nextUpcoming.remainingMs)}
+                      </strong>
+                    </span>
+                  </span>
+                )}
+                <span className="rounded-full bg-[#FFF3DE] px-3 py-0.5 text-xs font-black text-[#3E2723]">
+                  {oxfordProgressPercent}%
+                </span>
+              </div>
             </div>
             <div className="h-3 w-full overflow-hidden rounded-full bg-[#EFE4D6]">
               <div
@@ -569,7 +849,7 @@ export function ThamieVocabApp() {
               <p className="mt-1 text-sm font-semibold text-[#3E2723]/75">
                 {activeStage === "roots"
                   ? "Gom nhóm gốc từ từ bộ Oxford 3000, sắp xếp theo số từ ghép giảm dần."
-                  : "Lọc theo 8 chủ đề, trạng thái học và tìm kiếm nhanh bộ 3.000 từ Oxford."}
+                  : "Các chủ đề thuộc lĩnh vực ưu tiên của bạn được đẩy lên đầu danh sách."}
               </p>
             </div>
 
@@ -585,12 +865,13 @@ export function ThamieVocabApp() {
                 }`}
               >
                 <RotateCcw className="h-4 w-4 text-[#D9777F]" />
-                <span>Ôn tập từ đến hạn ({dueItems.length})</span>
+                <span>Ôn tập đến hạn ({dueItems.length})</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
+                  playClick();
                   const first =
                     activeStage === "roots"
                       ? rootFamilies[0]?.rootUnit
@@ -608,88 +889,97 @@ export function ThamieVocabApp() {
             </div>
           </div>
 
-          {/* TAB 1: HỌC GỐC TỪ */}
+          {/* TAB 1: HỌC GỐC TỪ (MINIMALIST + TOP 80 GỐC VÀNG) */}
           {activeStage === "roots" && (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {rootFamilies.map((fam, idx) => {
-                const srs = srsMap[fam.rootUnit.id];
-                const due = isWordDue(srs, todayKey);
-
-                return (
-                  <div
-                    key={fam.root}
-                    className="flex flex-col justify-between rounded-3xl border-2 border-[#EADFD2] border-b-[5px] border-b-[#DCCBB8] bg-white p-6"
+            <>
+              <div className="mb-6 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setRootCategoryFilter("all");
+                  }}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                    rootCategoryFilter === "all"
+                      ? "bg-[#E5A93C] text-[#3E2723]"
+                      : "border border-[#EADFD2] bg-white text-[#3E2723]/75 hover:border-[#E5A93C]"
+                  }`}
+                >
+                  Tất cả ({rootFamilies.length} gốc)
+                </button>
+                {ROOT_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      playClick();
+                      setRootCategoryFilter(cat);
+                    }}
+                    className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-extrabold transition ${
+                      rootCategoryFilter === cat
+                        ? "bg-[#E5A93C] text-[#3E2723]"
+                        : "border border-[#EADFD2] bg-white text-[#3E2723]/75 hover:border-[#E5A93C]"
+                    }`}
                   >
-                    <div>
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <span className="rounded-full bg-[#FFF3DE] px-3 py-1 text-xs font-extrabold text-[#3E2723]">
-                          #{idx + 1} • {fam.compounds.length} từ ghép
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {filteredRootFamilies.map((fam) => {
+                  const srsBadge = renderSrsBadge(fam.rootUnit.id);
+                  return (
+                    <div
+                      key={fam.root}
+                      onClick={() => {
+                        playClick();
+                        setActiveRootFamily(fam);
+                      }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          playClick();
+                          setActiveRootFamily(fam);
+                        }
+                      }}
+                      className="group flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-[#EADFD2] border-b-[5px] border-b-[#DCCBB8] bg-white p-6 transition-all hover:-translate-y-0.5 hover:border-[#E5A93C] hover:border-b-[#D19428]"
+                    >
+                      <div>
+                        <div className="mb-2 flex items-start justify-between gap-2">
+                          <div>
+                            <h2 className="text-2xl font-black tracking-tight text-[#3E2723] group-hover:text-[#C87D12]">
+                              {fam.root}
+                            </h2>
+                            <p className="text-sm font-bold text-[#D9777F]">
+                              {fam.rootUnit.ipa}
+                            </p>
+                          </div>
+                          {srsBadge ?? (
+                            <span className="rounded-full bg-[#FFF3DE] px-2.5 py-1 text-[11px] font-extrabold text-[#3E2723]">
+                              {fam.compounds.length} từ ghép
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-2 line-clamp-2 text-sm font-bold text-[#3E2723]/85">
+                          {fam.rootUnit.meaning}
+                        </p>
+                      </div>
+
+                      <div className="mt-5">
+                        <span className="btn-3d-cta inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-black">
+                          <span>Học gốc & {fam.compounds.length} từ ghép</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
                         </span>
-                        {srs && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                              due
-                                ? "bg-[#FDF1F2] text-[#B84650]"
-                                : "bg-[#EAF7EC] text-[#2D7A43]"
-                            }`}
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Level {srs.level}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <h2 className="text-2xl font-black tracking-tight text-[#3E2723]">
-                        {fam.root}
-                      </h2>
-                      <p className="mt-0.5 text-sm font-bold text-[#D9777F]">
-                        {fam.rootUnit.ipa}
-                      </p>
-                      <p className="mt-2.5 text-sm font-bold text-[#3E2723]/85">
-                        {fam.rootUnit.meaning}
-                      </p>
-
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {fam.compounds.slice(0, 4).map((c) => (
-                          <span
-                            key={c.id}
-                            className="rounded-full border border-[#EFE4D6] bg-[#FFFBF5] px-2.5 py-0.5 text-xs font-bold text-[#3E2723]/80"
-                          >
-                            {c.word}
-                          </span>
-                        ))}
-                        {fam.compounds.length > 4 && (
-                          <span className="px-1.5 py-0.5 text-xs font-extrabold text-[#D9777F]">
-                            +{fam.compounds.length - 4}
-                          </span>
-                        )}
                       </div>
                     </div>
-
-                    <div className="mt-5 flex flex-wrap gap-2 border-t border-[#F4ECE1] pt-4">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewQueue(null);
-                          setSelectedId(fam.rootUnit.id);
-                        }}
-                        className="btn-3d-cta flex-1 cursor-pointer rounded-full px-4 py-2 text-xs font-black"
-                      >
-                        Học gốc (5 bước)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveRootFamily(fam)}
-                        className="btn-3d-surface inline-flex cursor-pointer items-center gap-1 rounded-full px-3.5 py-2 text-xs font-black"
-                      >
-                        <BookOpen className="h-3.5 w-3.5 text-[#D9777F]" />
-                        <span>Xem {fam.compounds.length} từ</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            </>
           )}
 
           {/* TAB 2: TỪ GHÉP OXFORD 3000 THEO CHỦ ĐỀ */}
@@ -712,9 +1002,10 @@ export function ThamieVocabApp() {
                     <select
                       aria-label="Chọn chủ đề Oxford 3000"
                       value={selectedTopic}
-                      onChange={(e) =>
-                        setSelectedTopic(e.target.value as OxfordTopic)
-                      }
+                      onChange={(e) => {
+                        playClick();
+                        setSelectedTopic(e.target.value as OxfordTopic);
+                      }}
                       className="rounded-full border-2 border-[#E6D6C3] bg-white px-4 py-2 text-sm font-extrabold text-[#3E2723] focus:border-[#E5A93C] focus:outline-none"
                     >
                       {OXFORD_TOPICS.map((topic) => (
@@ -752,7 +1043,10 @@ export function ThamieVocabApp() {
                       generateError.code === "GEMINI_API_ERROR") && (
                       <button
                         type="button"
-                        onClick={() => setIsSettingsOpen(true)}
+                        onClick={() => {
+                          playClick();
+                          setIsSettingsOpen(true);
+                        }}
                         className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black"
                       >
                         <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
@@ -793,6 +1087,7 @@ export function ThamieVocabApp() {
                         key={st.id}
                         type="button"
                         onClick={() => {
+                          playClick();
                           setStatusFilter(st.id);
                           setCurrentPage(1);
                         }}
@@ -808,11 +1103,12 @@ export function ThamieVocabApp() {
                   </div>
                 </div>
 
-                {/* 8 Chủ đề */}
+                {/* 8 Chủ đề (ưu tiên lên đầu) */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
+                      playClick();
                       setTopicFilter("all");
                       setCurrentPage(1);
                     }}
@@ -824,23 +1120,30 @@ export function ThamieVocabApp() {
                   >
                     Tất cả chủ đề
                   </button>
-                  {OXFORD_8_TOPICS.map((topic) => (
-                    <button
-                      key={topic}
-                      type="button"
-                      onClick={() => {
-                        setTopicFilter(topic);
-                        setCurrentPage(1);
-                      }}
-                      className={`cursor-pointer rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
-                        topicFilter === topic
-                          ? "bg-[#E5A93C] text-[#3E2723]"
-                          : "border border-[#EADFD2] bg-white text-[#3E2723]/75 hover:border-[#E5A93C]"
-                      }`}
-                    >
-                      {topic}
-                    </button>
-                  ))}
+                  {orderedTopics.map((topic) => {
+                    const isPriority = preferredTopicSet.has(topic);
+                    return (
+                      <button
+                        key={topic}
+                        type="button"
+                        onClick={() => {
+                          playClick();
+                          setTopicFilter(topic);
+                          setCurrentPage(1);
+                        }}
+                        className={`cursor-pointer rounded-full px-3 py-1.5 text-xs font-extrabold transition ${
+                          topicFilter === topic
+                            ? "bg-[#E5A93C] text-[#3E2723]"
+                            : isPriority
+                            ? "border border-[#F3D9B1] bg-[#FFF9EE] text-[#3E2723] hover:border-[#E5A93C]"
+                            : "border border-[#EADFD2] bg-white text-[#3E2723]/75 hover:border-[#E5A93C]"
+                        }`}
+                      >
+                        {isPriority ? "★ " : ""}
+                        {topic}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -853,6 +1156,7 @@ export function ThamieVocabApp() {
                   <button
                     type="button"
                     onClick={() => {
+                      playClick();
                       setTopicFilter("all");
                       setStatusFilter("all");
                       setSearchQuery("");
@@ -867,64 +1171,42 @@ export function ThamieVocabApp() {
                 <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {paginatedWords.map((item) => {
                     const srs = srsMap[item.id];
-                    const due = isWordDue(srs, todayKey);
+                    const due = isWordDueAt(srs, nowMs);
 
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => {
+                          playClick();
                           setReviewQueue(null);
                           setSelectedId(item.id);
                         }}
                         className="group flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-[#EADFD2] border-b-[5px] border-b-[#DCCBB8] bg-white p-6 text-left transition-all hover:-translate-y-0.5 hover:border-[#E5A93C] hover:border-b-[#D19428] active:translate-y-0.5"
                       >
                         <div>
-                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                            <span className="rounded-full bg-[#FFF3DE] px-3 py-1 text-xs font-extrabold text-[#3E2723]">
-                              {item.category}
-                              {item.root && item.root !== "NONE"
-                                ? ` • ${item.root}`
-                                : ""}
-                            </span>
-
-                            {srs && (
-                              <span
-                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-extrabold ${
-                                  due
-                                    ? "bg-[#FDF1F2] text-[#B84650]"
-                                    : "bg-[#EAF7EC] text-[#2D7A43]"
-                                }`}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>Level {srs.level}</span>
-                              </span>
-                            )}
+                          <div className="mb-2 flex items-start justify-between gap-2">
+                            <div>
+                              <h2 className="text-2xl font-black tracking-tight text-[#3E2723] group-hover:text-[#C87D12]">
+                                {item.word}
+                              </h2>
+                              <p className="text-sm font-bold text-[#D9777F]">
+                                {item.ipa}
+                              </p>
+                            </div>
+                            {renderSrsBadge(item.id)}
                           </div>
 
-                          <h2 className="text-2xl font-black tracking-tight text-[#3E2723] group-hover:text-[#C87D12]">
-                            {item.word}
-                          </h2>
-                          <p className="mt-0.5 text-sm font-bold text-[#D9777F]">
-                            {item.ipa}
-                          </p>
-                          <p className="mt-3 text-base font-bold text-[#3E2723]/85">
+                          <p className="mt-2 line-clamp-2 text-sm font-bold text-[#3E2723]/85">
                             {item.meaning}
                           </p>
                         </div>
 
-                        <div className="mt-5 flex items-center justify-between border-t border-[#F4ECE1] pt-3.5 text-xs font-extrabold text-[#3E2723]/65 group-hover:text-[#3E2723]">
-                          {srs ? (
-                            <span className="inline-flex items-center gap-1">
-                              <CalendarClock className="h-3.5 w-3.5 text-[#D9777F]" />
-                              {due
-                                ? "Đến hạn ôn tập hôm nay"
-                                : `Ôn lại: ${srs.nextReviewAt}`}
-                            </span>
-                          ) : (
-                            <span>Bấm để mở vòng học 5 bước</span>
-                          )}
-                          <ArrowRight className="h-4 w-4 text-[#E5A93C] transition-transform group-hover:translate-x-1" />
+                        <div className="mt-5">
+                          <span className="btn-3d-cta inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-black">
+                            <span>{due ? "Ôn tập ngay" : "Học từ này"}</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </span>
                         </div>
                       </button>
                     );
@@ -938,7 +1220,10 @@ export function ThamieVocabApp() {
                   <button
                     type="button"
                     disabled={safePage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    onClick={() => {
+                      playClick();
+                      setCurrentPage((p) => Math.max(1, p - 1));
+                    }}
                     className="btn-3d-surface inline-flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-xs font-black disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -951,9 +1236,10 @@ export function ThamieVocabApp() {
                   <button
                     type="button"
                     disabled={safePage >= totalPages}
-                    onClick={() =>
-                      setCurrentPage((p) => Math.min(totalPages, p + 1))
-                    }
+                    onClick={() => {
+                      playClick();
+                      setCurrentPage((p) => Math.min(totalPages, p + 1));
+                    }}
                     className="btn-3d-surface inline-flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-xs font-black disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <span>Trang sau</span>
@@ -966,7 +1252,7 @@ export function ThamieVocabApp() {
         </section>
       </main>
 
-      {/* Modal danh sách từ ghép thuộc Gốc từ (Tab 1) */}
+      {/* Modal chi tiết Gốc từ & danh sách từ ghép con (Tab 1) */}
       {activeRootFamily && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#3E2723]/45 p-4 backdrop-blur-xs"
@@ -977,17 +1263,27 @@ export function ThamieVocabApp() {
           <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border-2 border-[#EADFD2] bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#EFE4D6] bg-[#FFFBF5] px-6 py-4">
               <div>
-                <h3 className="text-lg font-black text-[#3E2723]">
-                  Gốc từ {activeRootFamily.root} ({activeRootFamily.compounds.length}{" "}
-                  từ ghép)
-                </h3>
-                <p className="text-xs font-semibold text-[#3E2723]/70">
-                  Chọn bất kỳ từ ghép nào bên dưới để học qua vòng 5 bước.
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xl font-black text-[#3E2723]">
+                    Gốc {activeRootFamily.root}
+                  </h3>
+                  <span className="text-sm font-bold text-[#D9777F]">
+                    {activeRootFamily.rootUnit.ipa}
+                  </span>
+                  <span className="rounded-full bg-[#FFF3DE] px-2.5 py-0.5 text-[11px] font-black text-[#3E2723]">
+                    {activeRootFamily.category}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-sm font-bold text-[#3E2723]/80">
+                  Nghĩa gốc: {activeRootFamily.rootUnit.meaning}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setActiveRootFamily(null)}
+                onClick={() => {
+                  playClick();
+                  setActiveRootFamily(null);
+                }}
                 aria-label="Đóng danh sách từ ghép"
                 className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#EADFD2] bg-white text-[#3E2723] hover:border-[#D9777F]"
               >
@@ -995,39 +1291,68 @@ export function ThamieVocabApp() {
               </button>
             </div>
 
+            <div className="flex items-center justify-between border-b border-[#F4ECE1] bg-white px-6 py-3">
+              <span className="text-xs font-extrabold text-[#3E2723]/70">
+                {activeRootFamily.compounds.length} từ ghép Oxford thuộc gốc này
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  playClick();
+                  const rootId = activeRootFamily.rootUnit.id;
+                  setActiveRootFamily(null);
+                  setReviewQueue(null);
+                  setSelectedId(rootId);
+                }}
+                className="btn-3d-cta inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black"
+              >
+                <span>Học gốc {activeRootFamily.root} (5 bước)</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
             <div className="grid gap-3 overflow-y-auto p-6 sm:grid-cols-2">
-              {activeRootFamily.compounds.map((c) => {
-                const srs = srsMap[c.id];
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveRootFamily(null);
-                      setReviewQueue(null);
-                      setSelectedId(c.id);
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 border-[#EADFD2] bg-[#FFFBF5] p-4 text-left transition hover:border-[#E5A93C] hover:bg-white"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-base font-black text-[#3E2723]">
-                        {c.word}{" "}
-                        <span className="text-xs font-bold text-[#D9777F]">
-                          {c.ipa}
+              {activeRootFamily.compounds.length === 0 ? (
+                <p className="col-span-2 py-6 text-center text-sm font-bold text-[#3E2723]/60">
+                  Chưa có từ ghép con trong bộ dữ liệu hiện tại — bạn có thể học trực tiếp gốc từ này bằng nút ở trên!
+                </p>
+              ) : (
+                activeRootFamily.compounds.map((c) => {
+                  const srs = srsMap[c.id];
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        playClick();
+                        setActiveRootFamily(null);
+                        setReviewQueue(null);
+                        setSelectedId(c.id);
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border-2 border-[#EADFD2] bg-[#FFFBF5] p-4 text-left transition hover:border-[#E5A93C] hover:bg-white"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-base font-black text-[#3E2723]">
+                          {c.word}{" "}
+                          <span className="text-xs font-bold text-[#D9777F]">
+                            {c.ipa}
+                          </span>
+                        </p>
+                        <p className="truncate text-xs font-bold text-[#3E2723]/75">
+                          {c.meaning}
+                        </p>
+                      </div>
+                      {srs ? (
+                        <span className="shrink-0 rounded-full bg-[#EAF7EC] px-2 py-0.5 text-[10px] font-black text-[#2D7A43]">
+                          Mốc {srs.stage}/14
                         </span>
-                      </p>
-                      <p className="truncate text-xs font-bold text-[#3E2723]/75">
-                        {c.meaning}
-                      </p>
-                    </div>
-                    {srs ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#2D7A43]" />
-                    ) : (
-                      <ArrowRight className="h-4 w-4 shrink-0 text-[#E5A93C]" />
-                    )}
-                  </button>
-                );
-              })}
+                      ) : (
+                        <ArrowRight className="h-4 w-4 shrink-0 text-[#E5A93C]" />
+                      )}
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -1035,15 +1360,18 @@ export function ThamieVocabApp() {
 
       {activeModalItem && (
         <StudyLoopModal
-          key={activeModalItem.id}
+          key={`${activeModalItem.id}-${reviewQueue ? "rev" : "learn"}`}
           item={activeModalItem}
           allItems={allItems}
+          mode={reviewQueue ? "review" : "learn"}
+          currentSrsStage={srsMap[activeModalItem.id]?.stage ?? 0}
           reviewProgress={
             reviewQueue
               ? { current: reviewIndex + 1, total: reviewQueue.length }
               : null
           }
-          sfxEnabled={sfxEnabled}
+          customMavisTip={customMavisTips[activeModalItem.id]}
+          onSaveCustomMavis={handleSaveCustomMavis}
           geminiApiKey={geminiApiKey}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onClose={() => {
@@ -1052,6 +1380,15 @@ export function ThamieVocabApp() {
             setReviewIndex(0);
           }}
           onComplete={handleCompleteWord}
+        />
+      )}
+
+      {showPersonalizationModal && (
+        <PersonalizationModal
+          initialProfile={userProfile}
+          isOnboarding={!userProfile.onboardingDone}
+          onSave={handleSaveProfile}
+          onClose={handleClosePersonalization}
         />
       )}
 

@@ -12,25 +12,40 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Pencil,
   Puzzle,
   Sparkles,
   Volume2,
   X,
 } from "lucide-react";
-import { VOCAB_SEED, type VocabItem } from "@/data/vocabSeed";
+import {
+  VOCAB_SEED,
+  type MavisMemoryTip,
+  type VocabItem,
+} from "@/data/vocabSeed";
+import {
+  playClick,
+  playCorrect,
+  playLevelUp,
+  playWrong,
+} from "@/utils/soundEffects";
 
 interface StudyLoopModalProps {
   item: VocabItem;
   allItems?: VocabItem[];
+  mode?: "learn" | "review";
+  currentSrsStage?: number;
   reviewProgress?: { current: number; total: number } | null;
-  sfxEnabled?: boolean;
+  customMavisTip?: Partial<MavisMemoryTip>;
+  onSaveCustomMavis?: (id: string, tip: Partial<MavisMemoryTip>) => void;
   geminiApiKey: string;
   onOpenSettings: () => void;
   onClose: () => void;
-  onComplete: (id: string) => void;
+  onComplete: (id: string, passed: boolean) => void;
 }
 
 type LoopStep = 0 | 1 | 2 | 3 | 4 | 5;
+type ReviewStep = 1 | 2 | 3;
 
 interface SpeechRecognitionResultLike {
   0: { transcript: string };
@@ -70,37 +85,6 @@ function speakEnglish(text: string, rate: number = 0.9) {
   window.speechSynthesis.speak(utterance);
 }
 
-function playSuccessChime() {
-  if (typeof window === "undefined") return;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioCtx) return;
-
-  try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-
-    const notes = [523.25, 659.25, 783.99]; // C5 -> E5 -> G5
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.08 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.24);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.08);
-      osc.stop(now + idx * 0.08 + 0.26);
-    });
-  } catch {
-    // Ignore audio context errors
-  }
-}
-
 function matchesTargetWord(transcript: string, target: string): boolean {
   const cleanTarget = target.trim().toLowerCase();
   const words = transcript
@@ -111,49 +95,168 @@ function matchesTargetWord(transcript: string, target: string): boolean {
   return words.includes(cleanTarget);
 }
 
-function MavisTipCard({ item }: { item: VocabItem }) {
+function MavisTipCard({
+  item,
+  customTip,
+  onSaveCustomTip,
+}: {
+  item: VocabItem;
+  customTip?: Partial<MavisMemoryTip>;
+  onSaveCustomTip?: (id: string, tip: Partial<MavisMemoryTip>) => void;
+}) {
+  const effectiveTip: MavisMemoryTip = {
+    funnySound: customTip?.funnySound?.trim() || item.mavisTip.funnySound,
+    legoBreakdown:
+      customTip?.legoBreakdown?.trim() || item.mavisTip.legoBreakdown,
+    story: customTip?.story?.trim() || item.mavisTip.story,
+  };
+
+  const hasCustom = Boolean(
+    customTip?.funnySound?.trim() ||
+      customTip?.legoBreakdown?.trim() ||
+      customTip?.story?.trim()
+  );
+
+  const [editing, setEditing] = useState(false);
+  const [funnyDraft, setFunnyDraft] = useState(effectiveTip.funnySound);
+  const [legoDraft, setLegoDraft] = useState(effectiveTip.legoBreakdown);
+  const [storyDraft, setStoryDraft] = useState(effectiveTip.story);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    playCorrect();
+    onSaveCustomTip?.(item.id, {
+      funnySound: funnyDraft.trim(),
+      legoBreakdown: legoDraft.trim(),
+      story: storyDraft.trim(),
+    });
+    setEditing(false);
+  };
+
   return (
     <div className="space-y-3 rounded-2xl border border-[#F3E6D3] bg-[#FFFBF5] p-4 sm:p-5">
-      <div className="flex items-center gap-2 text-sm font-black uppercase tracking-wide text-[#D9777F]">
-        <Sparkles className="h-4 w-4" />
-        <span>Mẹo nhớ Mavis</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-black uppercase tracking-wide text-[#D9777F]">
+          <Sparkles className="h-4 w-4" />
+          <span>Mẹo nhớ Mavis</span>
+          {hasCustom && (
+            <span className="rounded-full bg-[#EAF7EC] px-2 py-0.5 text-[10px] font-black normal-case text-[#2D7A43]">
+              Mẹo của bạn
+            </span>
+          )}
+        </div>
+
+        {onSaveCustomTip && !editing && (
+          <button
+            type="button"
+            onClick={() => {
+              playClick();
+              setFunnyDraft(effectiveTip.funnySound);
+              setLegoDraft(effectiveTip.legoBreakdown);
+              setStoryDraft(effectiveTip.story);
+              setEditing(true);
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#EADFD2] bg-white px-3 py-1 text-xs font-extrabold text-[#3E2723] hover:border-[#E5A93C]"
+          >
+            <Pencil className="h-3 w-3 text-[#E5A93C]" />
+            <span>Tự chế mẹo Mavis</span>
+          </button>
+        )}
       </div>
 
-      <div className="grid gap-2.5 text-sm leading-relaxed">
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
-          <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-[#E5A93C]" />
+      {editing ? (
+        <form onSubmit={handleSave} className="space-y-2.5 text-xs">
           <div>
-            <span className="font-extrabold text-[#3E2723]">
-              Âm thanh tương tự:{" "}
-            </span>
-            <span className="font-semibold text-[#3E2723]/85">
-              {item.mavisTip.funnySound}
-            </span>
+            <label className="mb-1 block font-extrabold text-[#3E2723]">
+              Âm thanh tương tự (tiếng Việt hài hước)
+            </label>
+            <input
+              type="text"
+              value={funnyDraft}
+              onChange={(e) => setFunnyDraft(e.target.value)}
+              className="w-full rounded-xl border border-[#E6D6C3] bg-white px-3 py-2 font-bold text-[#3E2723] focus:border-[#E5A93C] focus:outline-none"
+            />
           </div>
-        </div>
+          <div>
+            <label className="mb-1 block font-extrabold text-[#3E2723]">
+              Tách gốc từ (Prefix + Root + Suffix)
+            </label>
+            <input
+              type="text"
+              value={legoDraft}
+              onChange={(e) => setLegoDraft(e.target.value)}
+              className="w-full rounded-xl border border-[#E6D6C3] bg-white px-3 py-2 font-bold text-[#3E2723] focus:border-[#E5A93C] focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-extrabold text-[#3E2723]">
+              Câu chuyện liên kết của riêng bạn
+            </label>
+            <textarea
+              rows={2}
+              value={storyDraft}
+              onChange={(e) => setStoryDraft(e.target.value)}
+              className="w-full rounded-xl border border-[#E6D6C3] bg-white px-3 py-2 font-bold text-[#3E2723] focus:border-[#E5A93C] focus:outline-none"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                playClick();
+                setEditing(false);
+              }}
+              className="cursor-pointer rounded-full border border-[#EADFD2] bg-white px-3.5 py-1.5 font-extrabold text-[#3E2723]/70"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              className="btn-3d-cta cursor-pointer rounded-full px-4 py-1.5 font-black"
+            >
+              Lưu mẹo riêng
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="grid gap-2.5 text-sm leading-relaxed">
+          <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
+            <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-[#E5A93C]" />
+            <div>
+              <span className="font-extrabold text-[#3E2723]">
+                Âm thanh tương tự:{" "}
+              </span>
+              <span className="font-semibold text-[#3E2723]/85">
+                {effectiveTip.funnySound}
+              </span>
+            </div>
+          </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
-          <Puzzle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9777F]" />
-          <div>
-            <span className="font-extrabold text-[#3E2723]">
-              Tách gốc từ:{" "}
-            </span>
-            <span className="font-semibold text-[#3E2723]/85">
-              {item.mavisTip.legoBreakdown}
-            </span>
+          <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
+            <Puzzle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9777F]" />
+            <div>
+              <span className="font-extrabold text-[#3E2723]">
+                Tách gốc từ:{" "}
+              </span>
+              <span className="font-semibold text-[#3E2723]/85">
+                {effectiveTip.legoBreakdown}
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
-          <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#8D6E63]" />
-          <div>
-            <span className="font-extrabold text-[#3E2723]">Câu chuyện: </span>
-            <span className="font-semibold text-[#3E2723]/85">
-              {item.mavisTip.story}
-            </span>
+          <div className="flex items-start gap-2.5 rounded-xl border border-[#EFE4D6] bg-white p-3">
+            <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-[#8D6E63]" />
+            <div>
+              <span className="font-extrabold text-[#3E2723]">
+                Câu chuyện:{" "}
+              </span>
+              <span className="font-semibold text-[#3E2723]/85">
+                {effectiveTip.story}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -161,15 +264,24 @@ function MavisTipCard({ item }: { item: VocabItem }) {
 export function StudyLoopModal({
   item,
   allItems = VOCAB_SEED,
+  mode = "learn",
+  currentSrsStage = 0,
   reviewProgress = null,
-  sfxEnabled = true,
+  customMavisTip,
+  onSaveCustomMavis,
   geminiApiKey,
   onOpenSettings,
   onClose,
   onComplete,
 }: StudyLoopModalProps) {
-  // 0 = Mẹo nhớ Mavis đầu phiên, 1..5 = 5 bước tuần tự
+  const isReviewMode = mode === "review";
+
+  // Learn mode: 0 = Mavis Intro, 1..5 = 5 bước
   const [step, setStep] = useState<LoopStep>(0);
+  // Review mode: 1 = Nghe điền từ, 2 = Nói từ khuyết, 3 = Dịch câu ngắn
+  const [reviewStep, setReviewStep] = useState<ReviewStep>(1);
+  const [hadReviewMistake, setHadReviewMistake] = useState(false);
+
   const [showMavisPopover, setShowMavisPopover] = useState(false);
 
   // Step 1 state
@@ -182,18 +294,18 @@ export function StudyLoopModal({
     "idle"
   );
 
-  // Step 3 state (Speech Recognition)
+  // Step 3 / Review 2 state (Speech Recognition)
   const [isListening, setIsListening] = useState(false);
   const [speechTranscript, setSpeechTranscript] = useState("");
   const [speechError, setSpeechError] = useState<string | null>(null);
-  const [step3Matched, setStep3Matched] = useState(false);
+  const [speechMatched, setSpeechMatched] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
-  // Step 4 state (Fill in the blank with per-letter error highlighting)
+  // Step 4 / Review 1 state (Fill in the blank with per-letter error highlighting)
   const [typedAnswer, setTypedAnswer] = useState("");
-  const [step4Submitted, setStep4Submitted] = useState(false);
+  const [fillSubmitted, setFillSubmitted] = useState(false);
 
-  // Step 5 state (2-way translation with Gemini)
+  // Step 5 / Review 3 state (2-way translation with Gemini)
   const [round5, setRound5] = useState<1 | 2>(1);
   const [translationInput, setTranslationInput] = useState("");
   const [isGrading, setIsGrading] = useState(false);
@@ -202,12 +314,6 @@ export function StudyLoopModal({
     code?: string;
     message: string;
   } | null>(null);
-
-  useEffect(() => {
-    return () => {
-      recognitionRef.current?.stop();
-    };
-  }, []);
 
   const fullSentence = useMemo(
     () => item.contextSentence.replace("_____", item.answer),
@@ -219,7 +325,15 @@ export function StudyLoopModal({
     [item.contextSentence]
   );
 
-  // 4 lựa chọn trắc nghiệm cố định theo item (1 đúng + 3 nhiễu)
+  useEffect(() => {
+    if (isReviewMode) {
+      speakEnglish(fullSentence, 0.9);
+    }
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, [fullSentence, isReviewMode]);
+
   const quizOptions = useMemo(() => {
     const pool = allItems.length >= 4 ? allItems : VOCAB_SEED;
     const sameStage = pool.filter(
@@ -236,14 +350,20 @@ export function StudyLoopModal({
     return options;
   }, [allItems, item]);
 
-  const progressPercent = step === 0 ? 0 : (step / 5) * 100;
+  const progressPercent = isReviewMode
+    ? (reviewStep / 3) * 100
+    : step === 0
+    ? 0
+    : (step / 5) * 100;
 
   const handleSelectRound2Option = (optionId: string) => {
     setSelectedOptionId(optionId);
     if (optionId === item.id) {
       setRound2Status("correct");
+      playCorrect();
     } else {
       setRound2Status("wrong");
+      playWrong();
     }
   };
 
@@ -253,6 +373,7 @@ export function StudyLoopModal({
   };
 
   const startListening = () => {
+    playClick();
     if (typeof window === "undefined") return;
     const win = window as unknown as {
       SpeechRecognition?: SpeechRecognitionConstructor;
@@ -286,11 +407,9 @@ export function StudyLoopModal({
         setSpeechTranscript(trimmed);
 
         if (matchesTargetWord(trimmed, item.answer)) {
-          setStep3Matched(true);
+          setSpeechMatched(true);
           setIsListening(false);
-          if (sfxEnabled) {
-            playSuccessChime();
-          }
+          playCorrect();
           recognition.stop();
         }
       };
@@ -325,13 +444,15 @@ export function StudyLoopModal({
     e.preventDefault();
     const trimmed = translationInput.trim();
     if (!trimmed) return;
+    playClick();
 
     setIsGrading(true);
     setGradeError(null);
     setGradeResult(null);
 
-    const direction = round5 === 1 ? "en-to-vi" : "vi-to-en";
-    const sourceText = round5 === 1 ? fullSentence : item.reversePromptVi;
+    const direction = !isReviewMode && round5 === 2 ? "vi-to-en" : "en-to-vi";
+    const sourceText =
+      !isReviewMode && round5 === 2 ? item.reversePromptVi : fullSentence;
 
     try {
       const res = await fetch("/api/grade-translation", {
@@ -370,8 +491,13 @@ export function StudyLoopModal({
         naturalSuggestion: data.naturalSuggestion ?? "",
       };
       setGradeResult(result);
-      if (result.isPass && sfxEnabled) {
-        playSuccessChime();
+      if (result.isPass) {
+        playCorrect();
+      } else {
+        playWrong();
+        if (isReviewMode) {
+          setHadReviewMistake(true);
+        }
       }
     } catch {
       setGradeError({
@@ -383,6 +509,7 @@ export function StudyLoopModal({
   };
 
   const goToStep = (nextStep: LoopStep) => {
+    playClick();
     stopListening();
     setStep(nextStep);
     setShowMavisPopover(false);
@@ -395,11 +522,11 @@ export function StudyLoopModal({
     if (nextStep === 3) {
       setSpeechTranscript("");
       setSpeechError(null);
-      setStep3Matched(false);
+      setSpeechMatched(false);
     }
     if (nextStep === 4) {
       setTypedAnswer("");
-      setStep4Submitted(false);
+      setFillSubmitted(false);
     }
     if (nextStep === 5) {
       setRound5(1);
@@ -409,8 +536,25 @@ export function StudyLoopModal({
     }
   };
 
+  const goToReviewStep = (next: ReviewStep) => {
+    playClick();
+    stopListening();
+    setReviewStep(next);
+    setShowMavisPopover(false);
+    if (next === 2) {
+      setSpeechTranscript("");
+      setSpeechError(null);
+      setSpeechMatched(false);
+    }
+    if (next === 3) {
+      setTranslationInput("");
+      setGradeResult(null);
+      setGradeError(null);
+    }
+  };
+
   const normalizedTyped = typedAnswer.trim();
-  const isStep4Correct =
+  const isFillCorrect =
     normalizedTyped.toLowerCase() === item.answer.toLowerCase();
 
   const letterFeedbackSlots = useMemo(() => {
@@ -442,6 +586,24 @@ export function StudyLoopModal({
     (s) => s.state === "wrong"
   ).length;
 
+  const handleFinishSession = (passed: boolean) => {
+    playLevelUp();
+    onComplete(item.id, passed);
+  };
+
+  const handleCheckFillSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFillSubmitted(true);
+    if (isFillCorrect) {
+      playCorrect();
+    } else {
+      playWrong();
+      if (isReviewMode) {
+        setHadReviewMistake(true);
+      }
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#3E2723]/45 p-3 backdrop-blur-xs sm:p-6"
@@ -460,7 +622,11 @@ export function StudyLoopModal({
                 </span>
               )}
               <span className="rounded-full bg-[#FFF3DE] px-3 py-1 text-xs font-black text-[#3E2723]">
-                {step === 0 ? "Khởi động Mavis" : `Bước ${step} / 5`}
+                {isReviewMode
+                  ? `Kiểm tra tổng hợp ${reviewStep}/3 • Mốc ${currentSrsStage || 1}/14`
+                  : step === 0
+                  ? "Khởi động Mavis"
+                  : `Bước ${step} / 5`}
               </span>
               <span className="text-sm font-black text-[#3E2723]">
                 {item.word}
@@ -474,7 +640,10 @@ export function StudyLoopModal({
               {/* Nút "?" nhỏ xem lại Mẹo nhớ Mavis bất cứ lúc nào */}
               <button
                 type="button"
-                onClick={() => setShowMavisPopover((prev) => !prev)}
+                onClick={() => {
+                  playClick();
+                  setShowMavisPopover((prev) => !prev);
+                }}
                 title="Xem lại Mẹo nhớ Mavis"
                 aria-label="Xem lại Mẹo nhớ Mavis"
                 className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border text-sm font-black transition ${
@@ -489,6 +658,7 @@ export function StudyLoopModal({
               <button
                 type="button"
                 onClick={() => {
+                  playClick();
                   stopListening();
                   onClose();
                 }}
@@ -518,20 +688,369 @@ export function StudyLoopModal({
               </span>
               <button
                 type="button"
-                onClick={() => setShowMavisPopover(false)}
+                onClick={() => {
+                  playClick();
+                  setShowMavisPopover(false);
+                }}
                 className="cursor-pointer text-xs font-extrabold text-[#D9777F] hover:underline"
               >
                 Đóng gợi ý
               </button>
             </div>
-            <MavisTipCard item={item} />
+            <MavisTipCard
+              item={item}
+              customTip={customMavisTip}
+              onSaveCustomTip={onSaveCustomMavis}
+            />
           </div>
         )}
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-7">
-          {/* ĐẦU PHIÊN: Thẻ Mẹo nhớ Mavis */}
-          {step === 0 && (
+          {/* ==================== REVIEW MODE (3 BƯỚC TỔNG HỢP) ==================== */}
+          {isReviewMode && reviewStep === 1 && (
+            <form onSubmit={handleCheckFillSubmit} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xl font-black text-[#3E2723]">
+                    Ôn tập 1/3: Nghe & Điền từ khuyết
+                  </h3>
+                  <p className="mt-0.5 text-sm font-semibold text-[#3E2723]/75">
+                    Nghe câu mẫu và gõ chính xác từ còn thiếu. Nếu trả lời sai sẽ lùi về Mốc 1 (1 giờ) để củng cố.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    speakEnglish(fullSentence, 0.9);
+                  }}
+                  className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black"
+                >
+                  <Volume2 className="h-4 w-4 text-[#E5A93C]" />
+                  <span>Nghe lại</span>
+                </button>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border-2 border-dashed border-[#E6D6C3] bg-[#FFFBF5] p-4 sm:p-5">
+                <p className="text-base font-extrabold leading-relaxed text-[#3E2723] sm:text-lg">
+                  {sentenceParts[0]}
+                  <span className="mx-1 inline-block rounded-lg border-b-2 border-[#E5A93C] bg-[#FFF3DE] px-2.5 py-0.5 font-black text-[#3E2723]">
+                    {normalizedTyped || "___"}
+                  </span>
+                  {sentenceParts[1]}
+                </p>
+                <p className="text-sm font-bold text-[#D9777F]">
+                  Nghĩa: {item.meaning}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {letterFeedbackSlots.map((slot, i) => (
+                  <span
+                    key={i}
+                    className={`flex h-10 w-9 items-center justify-center rounded-xl border-2 text-base font-black ${
+                      slot.state === "correct"
+                        ? "border-[#62B576] bg-[#EAF7EC] text-[#2D7A43]"
+                        : slot.state === "wrong"
+                        ? "border-[#D9777F] bg-[#FDF1F2] text-[#B84650]"
+                        : "border-[#EADFD2] bg-[#FFFBF5] text-[#3E2723]/30"
+                    }`}
+                  >
+                    {slot.char}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <input
+                  type="text"
+                  value={typedAnswer}
+                  onChange={(e) => {
+                    setTypedAnswer(e.target.value);
+                    if (fillSubmitted) setFillSubmitted(false);
+                  }}
+                  placeholder="Nhập từ tiếng Anh..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                  className="flex-1 rounded-full border-2 border-[#E6D6C3] bg-white px-5 py-3 text-base font-bold text-[#3E2723] placeholder:text-[#3E2723]/40 focus:border-[#E5A93C] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="btn-3d-cta cursor-pointer rounded-full px-7 py-3 text-base font-black"
+                >
+                  Kiểm tra
+                </button>
+              </div>
+
+              {fillSubmitted && !isFillCorrect && (
+                <div className="rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] px-4 py-3 text-sm font-bold text-[#B84650]">
+                  Chưa đúng rồi! Lỗi này được ghi nhận để củng cố lại từ Mốc 1. Bạn hãy sửa cho đúng để qua phần Nói nhé.
+                </div>
+              )}
+
+              {isFillCorrect && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CBE7D0] bg-[#F2FBF4] p-4">
+                  <div className="flex items-center gap-2 text-sm font-black text-[#2D7A43]">
+                    <CheckCircle2 className="h-5 w-5" />
+                    <span>Chính xác! Tiếp tục phần Nói từ khuyết.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => goToReviewStep(2)}
+                    className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                  >
+                    <span>Qua phần Nói (2/3)</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+
+          {isReviewMode && reviewStep === 2 && (
+            <div className="space-y-5">
+              <div>
+                <h3 className="text-xl font-black text-[#3E2723]">
+                  Ôn tập 2/3: Nói từ khuyết
+                </h3>
+                <p className="mt-1 text-sm font-semibold text-[#3E2723]/75">
+                  Bấm nút Micro và đọc to từ mục tiêu hoặc cả câu tiếng Anh.
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border-2 border-dashed border-[#E6D6C3] bg-[#FFFBF5] p-4 sm:p-5">
+                <p className="text-base font-extrabold leading-relaxed text-[#3E2723] sm:text-lg">
+                  {sentenceParts[0]}
+                  <span className="mx-1 inline-block rounded-lg border-b-2 border-[#E5A93C] bg-[#FFF3DE] px-3 py-0.5 font-black text-[#3E2723]">
+                    {speechMatched ? item.answer : "___"}
+                  </span>
+                  {sentenceParts[1]}
+                </p>
+                <p className="text-sm font-semibold text-[#3E2723]/80">
+                  <span className="font-extrabold text-[#D9777F]">Nghĩa: </span>
+                  {item.vietnameseTranslation}
+                </p>
+              </div>
+
+              <div className="flex flex-col items-center gap-4 rounded-2xl border border-[#EFE4D6] bg-[#FFFDF9] p-6 text-center">
+                <button
+                  type="button"
+                  disabled={speechMatched}
+                  onClick={() => {
+                    if (isListening) stopListening();
+                    else startListening();
+                  }}
+                  className={`flex h-20 w-20 cursor-pointer items-center justify-center rounded-full border-4 transition-all ${
+                    speechMatched
+                      ? "border-[#62B576] bg-[#EAF7EC] text-[#2D7A43]"
+                      : isListening
+                      ? "animate-pulse border-[#D9777F] bg-[#D9777F] text-white shadow-lg"
+                      : "btn-3d-cta border-[#D19428]"
+                  }`}
+                >
+                  {speechMatched ? (
+                    <CheckCircle2 className="h-9 w-9" />
+                  ) : isListening ? (
+                    <MicOff className="h-8 w-8" />
+                  ) : (
+                    <Mic className="h-8 w-8" />
+                  )}
+                </button>
+
+                <p className="text-xs font-extrabold uppercase tracking-wider text-[#3E2723]/65">
+                  {speechMatched
+                    ? "Phát âm chuẩn xác!"
+                    : isListening
+                    ? "Đang nghe (en-US)... Bấm để dừng"
+                    : "Bấm Micro để đọc"}
+                </p>
+
+                {speechTranscript && (
+                  <div className="w-full rounded-xl border border-[#EADFD2] bg-white px-4 py-2.5 text-sm font-bold text-[#3E2723]">
+                    &quot;{speechTranscript}&quot;
+                  </div>
+                )}
+
+                {speechError && (
+                  <div className="w-full rounded-xl border border-[#F2D2D5] bg-[#FDF1F2] px-4 py-2.5 text-xs font-bold text-[#B84650]">
+                    {speechError}
+                  </div>
+                )}
+              </div>
+
+              {speechMatched ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => goToReviewStep(3)}
+                    className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                  >
+                    <span>Qua phần Dịch câu (3/3)</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => goToReviewStep(3)}
+                    className="cursor-pointer rounded-full border border-[#EADFD2] bg-white px-4 py-2 text-xs font-extrabold text-[#3E2723]/70 hover:border-[#D9777F] hover:text-[#D9777F]"
+                  >
+                    Bỏ qua mic (môi trường ồn)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isReviewMode && reviewStep === 3 && (
+            <form onSubmit={handleGradeTranslation} className="space-y-5">
+              <div>
+                <h3 className="text-xl font-black text-[#3E2723]">
+                  Ôn tập 3/3: Dịch câu ngắn
+                </h3>
+                <p className="mt-1 text-sm font-semibold text-[#3E2723]/75">
+                  Dịch câu tiếng Anh sau sang tiếng Việt để hoàn tất bài kiểm tra ôn tập.
+                </p>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border-2 border-dashed border-[#E6D6C3] bg-[#FFFBF5] p-4 sm:p-5">
+                <p className="text-base font-extrabold leading-relaxed text-[#3E2723] sm:text-lg">
+                  {fullSentence}
+                </p>
+              </div>
+
+              <textarea
+                rows={3}
+                value={translationInput}
+                onChange={(e) => setTranslationInput(e.target.value)}
+                placeholder="Nhập bản dịch tiếng Việt..."
+                className="w-full rounded-2xl border-2 border-[#E6D6C3] bg-white px-4 py-3 text-base font-bold text-[#3E2723] placeholder:text-[#3E2723]/40 focus:border-[#E5A93C] focus:outline-none"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    onOpenSettings();
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-extrabold text-[#3E2723]/65 hover:text-[#D9777F]"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>
+                    {geminiApiKey ? "Đổi Gemini API Key" : "Nhập Gemini API Key"}
+                  </span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={isGrading || !translationInput.trim()}
+                  className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-3 text-sm font-black disabled:opacity-50"
+                >
+                  {isGrading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Đang chấm...</span>
+                    </>
+                  ) : (
+                    <span>Chấm điểm AI</span>
+                  )}
+                </button>
+              </div>
+
+              {gradeError && (
+                <div className="space-y-2 rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] p-4 text-xs font-bold text-[#B84650]">
+                  <p>{gradeError.message}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick();
+                        onOpenSettings();
+                      }}
+                      className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
+                      <span>Mở Cài đặt Key</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleFinishSession(!hadReviewMistake)}
+                      className="cursor-pointer rounded-full border border-[#EADFD2] bg-white px-3.5 py-1.5 text-xs font-black text-[#3E2723]"
+                    >
+                      Hoàn tất ôn tập (không dùng AI)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {gradeResult && (
+                <div
+                  className={`space-y-3 rounded-2xl border p-4 ${
+                    gradeResult.isPass
+                      ? "border-[#CBE7D0] bg-[#F2FBF4]"
+                      : "border-[#F2D2D5] bg-[#FDF1F2]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={`text-sm font-black ${
+                        gradeResult.isPass ? "text-[#2D7A43]" : "text-[#B84650]"
+                      }`}
+                    >
+                      {gradeResult.isPass
+                        ? "Hoàn thành xuất sắc!"
+                        : "Chưa đạt — từ này sẽ lùi về Mốc 1 (1 giờ) để củng cố."}
+                    </span>
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-black">
+                      {gradeResult.score}/100
+                    </span>
+                  </div>
+                  <p className="text-sm font-semibold text-[#3E2723]/85">
+                    {gradeResult.feedbackVi}
+                  </p>
+                  {gradeResult.naturalSuggestion && (
+                    <p className="text-sm font-semibold text-[#3E2723]/85">
+                      <span className="font-extrabold">Gợi ý: </span>
+                      {gradeResult.naturalSuggestion}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {gradeResult.isPass ? (
+                      <button
+                        type="button"
+                        onClick={() => handleFinishSession(!hadReviewMistake)}
+                        className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                      >
+                        <span>
+                          {!hadReviewMistake
+                            ? `Tăng lên Mốc ${Math.min(14, (currentSrsStage || 1) + 1)}/14`
+                            : "Lùi về Mốc 1/14 để củng cố"}
+                        </span>
+                        <CheckCircle2 className="h-4 w-4" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleFinishSession(false)}
+                        className="btn-3d-surface inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
+                      >
+                        <span>Lưu về Mốc 1/14 & Tiếp tục</span>
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </form>
+          )}
+
+          {/* ==================== LEARN MODE (5 BƯỚC TUẦN TỰ) ==================== */}
+          {!isReviewMode && step === 0 && (
             <div className="space-y-6">
               <div className="text-center">
                 <span className="inline-block rounded-full bg-[#FDF1F2] px-3.5 py-1 text-xs font-extrabold text-[#D9777F]">
@@ -548,7 +1067,11 @@ export function StudyLoopModal({
                 </p>
               </div>
 
-              <MavisTipCard item={item} />
+              <MavisTipCard
+                item={item}
+                customTip={customMavisTip}
+                onSaveCustomTip={onSaveCustomMavis}
+              />
 
               <div className="flex justify-end pt-1">
                 <button
@@ -563,8 +1086,7 @@ export function StudyLoopModal({
             </div>
           )}
 
-          {/* BƯỚC 1: Nghe + Nhại lại */}
-          {step === 1 && (
+          {!isReviewMode && step === 1 && (
             <div className="space-y-6">
               <div>
                 <h3 className="text-xl font-black text-[#3E2723]">
@@ -575,7 +1097,6 @@ export function StudyLoopModal({
                 </p>
               </div>
 
-              {/* Chọn tốc độ 0.9x / 0.7x */}
               <div className="flex items-center gap-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-[#3E2723]/65">
                   Tốc độ đọc:
@@ -584,7 +1105,10 @@ export function StudyLoopModal({
                   <button
                     key={rate}
                     type="button"
-                    onClick={() => setSpeechRate(rate)}
+                    onClick={() => {
+                      playClick();
+                      setSpeechRate(rate);
+                    }}
                     className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-black transition ${
                       speechRate === rate
                         ? "bg-[#E5A93C] text-[#3E2723]"
@@ -596,7 +1120,6 @@ export function StudyLoopModal({
                 ))}
               </div>
 
-              {/* Phát âm từ */}
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-[#EFE4D6] bg-[#FFFBF5] p-4">
                 <div>
                   <span className="text-xs font-extrabold uppercase text-[#D9777F]">
@@ -616,7 +1139,10 @@ export function StudyLoopModal({
                 <div className="flex shrink-0 gap-2">
                   <button
                     type="button"
-                    onClick={() => speakEnglish(item.word, 0.9)}
+                    onClick={() => {
+                      playClick();
+                      speakEnglish(item.word, 0.9);
+                    }}
                     className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-black"
                   >
                     <Volume2 className="h-4 w-4 text-[#E5A93C]" />
@@ -624,7 +1150,10 @@ export function StudyLoopModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => speakEnglish(item.word, 0.7)}
+                    onClick={() => {
+                      playClick();
+                      speakEnglish(item.word, 0.7);
+                    }}
                     className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-black"
                   >
                     <Volume2 className="h-4 w-4 text-[#D9777F]" />
@@ -633,7 +1162,6 @@ export function StudyLoopModal({
                 </div>
               </div>
 
-              {/* Phát âm câu mẫu */}
               <div className="space-y-3 rounded-2xl border border-[#EFE4D6] bg-[#FFFBF5] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold uppercase text-[#D9777F]">
@@ -642,7 +1170,10 @@ export function StudyLoopModal({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => speakEnglish(fullSentence, 0.9)}
+                      onClick={() => {
+                        playClick();
+                        speakEnglish(fullSentence, 0.9);
+                      }}
                       className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black"
                     >
                       <Volume2 className="h-4 w-4 text-[#E5A93C]" />
@@ -650,7 +1181,10 @@ export function StudyLoopModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => speakEnglish(fullSentence, 0.7)}
+                      onClick={() => {
+                        playClick();
+                        speakEnglish(fullSentence, 0.7);
+                      }}
                       className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black"
                     >
                       <Volume2 className="h-4 w-4 text-[#D9777F]" />
@@ -658,7 +1192,10 @@ export function StudyLoopModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => speakEnglish(fullSentence, speechRate)}
+                      onClick={() => {
+                        playClick();
+                        speakEnglish(fullSentence, speechRate);
+                      }}
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#3E2723] px-3.5 py-1.5 text-xs font-black text-white hover:bg-[#3E2723]/90"
                     >
                       <Volume2 className="h-4 w-4" />
@@ -677,7 +1214,10 @@ export function StudyLoopModal({
               <div className="flex justify-end pt-1">
                 <button
                   type="button"
-                  onClick={() => goToStep(2)}
+                  onClick={() => {
+                    playCorrect();
+                    goToStep(2);
+                  }}
                   className="btn-3d-cta inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-full px-6 py-3.5 text-base font-black sm:w-auto"
                 >
                   <span>Đã nhại lại chuẩn</span>
@@ -687,8 +1227,7 @@ export function StudyLoopModal({
             </div>
           )}
 
-          {/* BƯỚC 2: Nghe + Chọn đáp án 2 vòng */}
-          {step === 2 && (
+          {!isReviewMode && step === 2 && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -706,12 +1245,14 @@ export function StudyLoopModal({
                 </span>
               </div>
 
-              {/* Nghe câu + câu khuyết từ */}
               <div className="rounded-2xl border-2 border-dashed border-[#E6D6C3] bg-[#FFFBF5] p-4 sm:p-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => speakEnglish(fullSentence, 0.9)}
+                    onClick={() => {
+                      playClick();
+                      speakEnglish(fullSentence, 0.9);
+                    }}
                     className="btn-3d-surface inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-black"
                   >
                     <Volume2 className="h-4 w-4 text-[#E5A93C]" />
@@ -727,7 +1268,6 @@ export function StudyLoopModal({
                 </p>
               </div>
 
-              {/* 4 lựa chọn trắc nghiệm */}
               <div className="grid gap-3 sm:grid-cols-2">
                 {quizOptions.map((option, idx) => {
                   const isSelected = selectedOptionId === option.id;
@@ -786,6 +1326,7 @@ export function StudyLoopModal({
                     <button
                       type="button"
                       onClick={() => {
+                        playClick();
                         setRound2(2);
                         setSelectedOptionId(null);
                         setRound2Status("idle");
@@ -811,8 +1352,7 @@ export function StudyLoopModal({
             </div>
           )}
 
-          {/* BƯỚC 3: Nói để điền từ khuyết */}
-          {step === 3 && (
+          {!isReviewMode && step === 3 && (
             <div className="space-y-5">
               <div>
                 <h3 className="text-xl font-black text-[#3E2723]">
@@ -827,7 +1367,7 @@ export function StudyLoopModal({
                 <p className="text-base font-extrabold leading-relaxed text-[#3E2723] sm:text-lg">
                   {sentenceParts[0]}
                   <span className="mx-1 inline-block rounded-lg border-b-2 border-[#E5A93C] bg-[#FFF3DE] px-3 py-0.5 font-black text-[#3E2723]">
-                    {step3Matched ? item.answer : "___"}
+                    {speechMatched ? item.answer : "___"}
                   </span>
                   {sentenceParts[1]}
                 </p>
@@ -837,20 +1377,16 @@ export function StudyLoopModal({
                 </p>
               </div>
 
-              {/* Micro Button & Real-time Transcript */}
               <div className="flex flex-col items-center gap-4 rounded-2xl border border-[#EFE4D6] bg-[#FFFDF9] p-6 text-center">
                 <button
                   type="button"
-                  disabled={step3Matched}
+                  disabled={speechMatched}
                   onClick={() => {
-                    if (isListening) {
-                      stopListening();
-                    } else {
-                      startListening();
-                    }
+                    if (isListening) stopListening();
+                    else startListening();
                   }}
                   className={`flex h-20 w-20 cursor-pointer items-center justify-center rounded-full border-4 transition-all ${
-                    step3Matched
+                    speechMatched
                       ? "border-[#62B576] bg-[#EAF7EC] text-[#2D7A43]"
                       : isListening
                       ? "animate-pulse border-[#D9777F] bg-[#D9777F] text-white shadow-lg"
@@ -858,7 +1394,7 @@ export function StudyLoopModal({
                   }`}
                   aria-label={isListening ? "Dừng ghi âm" : "Bắt đầu nói"}
                 >
-                  {step3Matched ? (
+                  {speechMatched ? (
                     <CheckCircle2 className="h-9 w-9" />
                   ) : isListening ? (
                     <MicOff className="h-8 w-8" />
@@ -868,7 +1404,7 @@ export function StudyLoopModal({
                 </button>
 
                 <p className="text-xs font-extrabold uppercase tracking-wider text-[#3E2723]/65">
-                  {step3Matched
+                  {speechMatched
                     ? "Nhận diện chuẩn xác!"
                     : isListening
                     ? "Đang nghe giọng nói (en-US)... Bấm để dừng"
@@ -891,7 +1427,7 @@ export function StudyLoopModal({
                 )}
               </div>
 
-              {step3Matched ? (
+              {speechMatched ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CBE7D0] bg-[#F2FBF4] p-4">
                   <div className="flex items-center gap-2 text-sm font-black text-[#2D7A43]">
                     <CheckCircle2 className="h-5 w-5" />
@@ -922,15 +1458,8 @@ export function StudyLoopModal({
             </div>
           )}
 
-          {/* BƯỚC 4: Viết từ điền vào chỗ trống (không phân biệt hoa/thường, báo lỗi từng chữ cái) */}
-          {step === 4 && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setStep4Submitted(true);
-              }}
-              className="space-y-5"
-            >
+          {!isReviewMode && step === 4 && (
+            <form onSubmit={handleCheckFillSubmit} className="space-y-5">
               <div>
                 <h3 className="text-xl font-black text-[#3E2723]">
                   Bước 4: Viết từ điền vào chỗ trống
@@ -956,7 +1485,6 @@ export function StudyLoopModal({
                 </p>
               </div>
 
-              {/* Ô từng chữ cái báo lỗi trực quan */}
               <div>
                 <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-[#3E2723]/65">
                   <span>Kiểm tra từng chữ cái ({item.answer.length} ký tự)</span>
@@ -990,7 +1518,7 @@ export function StudyLoopModal({
                   value={typedAnswer}
                   onChange={(e) => {
                     setTypedAnswer(e.target.value);
-                    if (step4Submitted) setStep4Submitted(false);
+                    if (fillSubmitted) setFillSubmitted(false);
                   }}
                   placeholder="Nhập từ tiếng Anh..."
                   autoComplete="off"
@@ -1006,7 +1534,7 @@ export function StudyLoopModal({
                 </button>
               </div>
 
-              {step4Submitted && !isStep4Correct && (
+              {fillSubmitted && !isFillCorrect && (
                 <div className="rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] px-4 py-3 text-sm font-bold text-[#B84650]">
                   {normalizedTyped.length !== item.answer.length
                     ? `Độ dài từ đúng là ${item.answer.length} chữ cái (bạn đang gõ ${normalizedTyped.length} chữ cái). Kiểm tra lại các ô màu đỏ nhé!`
@@ -1014,7 +1542,7 @@ export function StudyLoopModal({
                 </div>
               )}
 
-              {isStep4Correct && (
+              {isFillCorrect && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CBE7D0] bg-[#F2FBF4] p-4">
                   <div className="flex items-center gap-2 text-sm font-black text-[#2D7A43]">
                     <CheckCircle2 className="h-5 w-5" />
@@ -1036,8 +1564,7 @@ export function StudyLoopModal({
             </form>
           )}
 
-          {/* BƯỚC 5: Dịch nghĩa câu ngắn 2 chiều */}
-          {step === 5 && (
+          {!isReviewMode && step === 5 && (
             <form onSubmit={handleGradeTranslation} className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1089,7 +1616,10 @@ export function StudyLoopModal({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={onOpenSettings}
+                  onClick={() => {
+                    playClick();
+                    onOpenSettings();
+                  }}
                   className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-extrabold text-[#3E2723]/65 hover:text-[#D9777F]"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
@@ -1121,7 +1651,10 @@ export function StudyLoopModal({
                     gradeError.code === "GEMINI_API_ERROR") && (
                     <button
                       type="button"
-                      onClick={onOpenSettings}
+                      onClick={() => {
+                        playClick();
+                        onOpenSettings();
+                      }}
                       className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black"
                     >
                       <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
@@ -1179,6 +1712,7 @@ export function StudyLoopModal({
                         <button
                           type="button"
                           onClick={() => {
+                            playClick();
                             setRound5(2);
                             setTranslationInput("");
                             setGradeResult(null);
@@ -1192,10 +1726,10 @@ export function StudyLoopModal({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => onComplete(item.id)}
+                          onClick={() => handleFinishSession(true)}
                           className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-2.5 text-sm font-black"
                         >
-                          <span>Hoàn thành & Lưu từ đã thuộc</span>
+                          <span>Hoàn thành • Lên Mốc 1/14</span>
                           <CheckCircle2 className="h-4 w-4" />
                         </button>
                       )}

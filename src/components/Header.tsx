@@ -11,13 +11,15 @@ import {
   LogIn,
   LogOut,
   ShieldCheck,
+  Sparkles,
   User as UserIcon,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import type { VocabStage } from "@/data/vocabSeed";
+import type { UserProfile } from "@/lib/personalization";
 import { isAdminEmail } from "@/lib/admin";
-import { ThamieLogo } from "./ThamieLogo";
+import { playClick } from "@/utils/soundEffects";
 
 interface HeaderProps {
   activeStage: VocabStage;
@@ -33,6 +35,8 @@ interface HeaderProps {
   onSaveGeminiKey: (key: string) => void;
   sfxEnabled: boolean;
   onToggleSfx: () => void;
+  userProfile: UserProfile;
+  onOpenPersonalization: () => void;
 }
 
 export function Header({
@@ -49,6 +53,8 @@ export function Header({
   onSaveGeminiKey,
   sfxEnabled,
   onToggleSfx,
+  userProfile,
+  onOpenPersonalization,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [keyDraft, setKeyDraft] = useState(geminiApiKey);
@@ -77,15 +83,22 @@ export function Header({
   return (
     <header className="sticky top-0 z-30 border-b border-[#EFE4D6] bg-[#FFFBF5]/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        {/* Trái: Logo chữ T đính đá/cánh bướm SVG + tiêu đề */}
+        {/* Trái: Logo ThamieMavis + tiêu đề */}
         <Link href="/" className="flex items-center gap-2.5">
-          <ThamieLogo className="h-10 w-10 shrink-0" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#131722] p-1 shadow-xs">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/images/thamiemavis-logo.png"
+              alt="ThamieMavis Logo"
+              className="h-full w-full object-contain"
+            />
+          </div>
           <div className="leading-tight">
             <span className="block text-lg font-black tracking-tight text-[#3E2723]">
               Thamie Vocab
             </span>
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-[#D9777F]">
-              Mavis Ecosystem
+            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#D9777F]">
+              THAMIEMAVIS ECOSYSTEM
             </span>
           </div>
         </Link>
@@ -97,7 +110,10 @@ export function Header({
         >
           <button
             type="button"
-            onClick={() => onSelectStage("roots")}
+            onClick={() => {
+              playClick();
+              onSelectStage("roots");
+            }}
             className={`flex-1 cursor-pointer rounded-full px-4 py-2 text-sm font-extrabold transition-all md:flex-initial ${
               activeStage === "roots"
                 ? "bg-[#E5A93C] text-[#3E2723] shadow-xs"
@@ -108,7 +124,10 @@ export function Header({
           </button>
           <button
             type="button"
-            onClick={() => onSelectStage("compounds")}
+            onClick={() => {
+              playClick();
+              onSelectStage("compounds");
+            }}
             className={`flex-1 cursor-pointer rounded-full px-4 py-2 text-sm font-extrabold transition-all md:flex-initial ${
               activeStage === "compounds"
                 ? "bg-[#E5A93C] text-[#3E2723] shadow-xs"
@@ -138,6 +157,32 @@ export function Header({
               {masteredCount}/{totalCount}
             </span>
           </div>
+
+          {/* Nút bật/tắt âm thanh ngay trên Header */}
+          <button
+            type="button"
+            onClick={() => {
+              onToggleSfx();
+              if (!sfxEnabled) {
+                setTimeout(() => playClick(), 20);
+              }
+            }}
+            title={sfxEnabled ? "Tắt âm thanh hiệu ứng" : "Bật âm thanh hiệu ứng"}
+            aria-label={
+              sfxEnabled ? "Tắt âm thanh hiệu ứng" : "Bật âm thanh hiệu ứng"
+            }
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 transition ${
+              sfxEnabled
+                ? "border-[#F3D9B1] bg-[#FFF4DF] text-[#C87D12] hover:border-[#E5A93C]"
+                : "border-[#EADFD2] bg-white text-[#3E2723]/45 hover:border-[#D9777F]"
+            }`}
+          >
+            {sfxEnabled ? (
+              <Volume2 className="h-4 w-4" />
+            ) : (
+              <VolumeX className="h-4 w-4" />
+            )}
+          </button>
 
           {/* Menu Avatar */}
           <div className="relative" ref={menuRef}>
@@ -175,10 +220,10 @@ export function Header({
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-black text-[#3E2723]">
-                          {user.displayName || "Học viên Thamie"}
+                          {userProfile.nickname || user.displayName || "Học viên Thamie"}
                         </p>
                         <p className="truncate text-xs font-semibold text-[#3E2723]/65">
-                          {user.email}
+                          {user.email} • IELTS {userProfile.ieltsBand}
                         </p>
                       </div>
                       <span className="shrink-0 rounded-full bg-[#EAF7EC] px-2.5 py-0.5 text-[10px] font-black text-[#2D7A43]">
@@ -188,10 +233,10 @@ export function Header({
                   ) : (
                     <div>
                       <p className="text-sm font-black text-[#3E2723]">
-                        Chế độ Dùng thử
+                        {userProfile.nickname} (Khách)
                       </p>
                       <p className="text-xs font-semibold text-[#3E2723]/65">
-                        Đăng nhập Google để đồng bộ 3.000 từ & streak lên Cloud.
+                        IELTS {userProfile.ieltsBand} • Đăng nhập Google để đồng bộ Cloud.
                       </p>
                     </div>
                   )}
@@ -229,6 +274,25 @@ export function Header({
                     </button>
                   )}
                 </div>
+
+                {/* Cá nhân hóa lộ trình */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick();
+                    setMenuOpen(false);
+                    onOpenPersonalization();
+                  }}
+                  className="mb-3 flex w-full cursor-pointer items-center justify-between rounded-2xl border border-[#F3D9B1] bg-[#FFF9EE] px-3.5 py-2.5 text-xs font-black text-[#3E2723] transition hover:border-[#E5A93C]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-[#E5A93C]" />
+                    <span>Cá nhân hóa lộ trình</span>
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#C87D12]">
+                    {userProfile.dailyGoal} từ/ngày
+                  </span>
+                </button>
 
                 {/* Bật/Tắt âm thanh hiệu ứng */}
                 <div className="mb-3 flex items-center justify-between rounded-2xl border border-[#EFE4D6] bg-[#FFFBF5] px-3.5 py-2.5">

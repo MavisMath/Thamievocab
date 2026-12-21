@@ -1,4 +1,5 @@
 import oxfordRaw from "@/data/oxford3000.json";
+import { GOLDEN_ROOTS_80, type RootCategory } from "@/data/goldenRoots";
 import { VOCAB_SEED, type WordUnit } from "@/data/vocabSeed";
 
 export const OXFORD_8_TOPICS = [
@@ -11,6 +12,13 @@ export const OXFORD_8_TOPICS = [
   "Travel",
   "Abstract & Emotions",
 ] as const;
+
+export const ROOT_CATEGORIES: RootCategory[] = [
+  "Hành động & Di chuyển",
+  "Tư duy & Ngôn ngữ",
+  "Giác quan & Cảm xúc",
+  "Cấu trúc & Trạng thái",
+];
 
 export interface OxfordRawItem {
   id?: string;
@@ -34,8 +42,21 @@ export interface OxfordRawItem {
 
 export interface RootFamily {
   root: string;
+  category: RootCategory;
   compounds: WordUnit[];
   rootUnit: WordUnit;
+}
+
+const GENERIC_JUNK_PATTERNS = [
+  "gốc từ xuất hiện trong",
+  "đọc lái vui với",
+  "câu chuyện ghi nhớ",
+];
+
+function isCleanMeaning(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  if (!lower) return false;
+  return !GENERIC_JUNK_PATTERNS.some((p) => lower.includes(p));
 }
 
 export function mapOxfordRawToWordUnit(raw: OxfordRawItem, idx: number): WordUnit {
@@ -76,85 +97,64 @@ export function getOxfordWordUnits(): WordUnit[] {
   const rawList = Array.isArray(oxfordRaw) ? (oxfordRaw as OxfordRawItem[]) : [];
   if (rawList.length > 0) {
     return rawList
-      .filter((item) => Boolean(item?.word))
+      .filter((item) => Boolean(item?.word) && isCleanMeaning(item.meaningVi ?? ""))
       .map((item, idx) => mapOxfordRawToWordUnit(item, idx));
   }
-  // Fallback về seed compounds nếu oxford3000.json chưa được sinh dữ liệu
-  return VOCAB_SEED.filter((item) => item.stage === "compounds").map((item) => ({
-    ...item,
-    root:
-      item.word === "inspect"
-        ? "SPECT"
-        : item.word === "reject"
-        ? "JECT"
-        : item.word === "transport"
-        ? "PORT"
-        : item.word === "predict"
-        ? "DICT"
-        : item.word === "extract"
-        ? "TRACT"
-        : "NONE",
-  }));
+  return VOCAB_SEED.filter((item) => item.stage === "compounds");
 }
 
 export function groupRootFamilies(words: WordUnit[]): RootFamily[] {
-  const seedRootsMap = new Map<string, WordUnit>();
-  for (const item of VOCAB_SEED) {
-    if (item.stage === "roots") {
-      seedRootsMap.set(item.word.toUpperCase(), item);
-    }
-  }
-
+  const goldenMap = new Map(GOLDEN_ROOTS_80.map((g) => [g.root, g]));
   const grouped = new Map<string, WordUnit[]>();
+
   for (const w of words) {
     const r = (w.root ?? "NONE").trim().toUpperCase();
-    if (!r || r === "NONE") continue;
+    if (!r || r === "NONE" || !goldenMap.has(r)) continue;
     const list = grouped.get(r) ?? [];
     list.push(w);
     grouped.set(r, list);
   }
 
   const families: RootFamily[] = [];
-  for (const [root, compounds] of grouped.entries()) {
-    const existingRoot = seedRootsMap.get(root);
-    const sample = compounds[0];
-    const rootUnit: WordUnit = existingRoot ?? {
-      id: `root-${root.toLowerCase()}`,
+  for (const meta of GOLDEN_ROOTS_80) {
+    const compounds = grouped.get(meta.root) ?? [];
+    const sampleNames = compounds
+      .slice(0, 3)
+      .map((c) => c.word)
+      .join(", ");
+
+    const rootUnit: WordUnit = {
+      id: `root-${meta.root.toLowerCase()}`,
       stage: "roots",
-      category: `Gốc từ (${compounds.length} từ ghép)`,
-      root,
-      word: root,
-      ipa: sample?.ipa ?? "/.../",
-      meaning: `Gốc từ xuất hiện trong ${compounds
-        .slice(0, 3)
-        .map((c) => c.word)
-        .join(", ")}`,
+      category: meta.category,
+      root: meta.root,
+      word: meta.root,
+      ipa: meta.ipa,
+      meaning: meta.meaning,
       mavisTip: {
-        funnySound:
-          sample?.mavisTip.funnySound ?? `Liên kết âm thanh gốc từ ${root}`,
-        legoBreakdown:
-          sample?.mavisTip.legoBreakdown ??
-          `Gốc ${root} kết hợp tiền tố/hậu tố tạo thành ${compounds.length} từ Oxford.`,
-        story:
-          sample?.mavisTip.story ??
-          `Nhớ gốc ${root} để mở khóa nhanh ${compounds.length} từ ghép.`,
+        funnySound: meta.funnySound,
+        legoBreakdown: sampleNames
+          ? `Gốc ${meta.root} (${meta.meaning}) xuất hiện trong: ${sampleNames}`
+          : `Gốc ${meta.root} mang nghĩa cốt lõi: ${meta.meaning}`,
+        story: meta.story,
       },
-      contextSentence: `The root _____ appears in Oxford words like ${compounds
-        .slice(0, 2)
-        .map((c) => c.word)
-        .join(" and ")}.`,
-      answer: root.toLowerCase(),
-      vietnameseTranslation: `Gốc từ '${root}' xuất hiện trong các từ Oxford như ${compounds
-        .slice(0, 2)
-        .map((c) => c.word)
-        .join(" và ")}.`,
-      reversePromptVi: `Gốc từ '${root}' là nền tảng của nhiều từ ghép Oxford.`,
+      contextSentence: sampleNames
+        ? `The Latin/Greek root _____ means "${meta.meaning}" as in ${sampleNames}.`
+        : `The Latin/Greek root _____ carries the core meaning "${meta.meaning}".`,
+      answer: meta.root.toLowerCase(),
+      vietnameseTranslation: `Gốc từ '${meta.root}' mang nghĩa "${meta.meaning}".`,
+      reversePromptVi: `Gốc từ '${meta.root}' có nghĩa là ${meta.meaning}.`,
     };
 
-    families.push({ root, compounds, rootUnit });
+    families.push({
+      root: meta.root,
+      category: meta.category,
+      compounds,
+      rootUnit,
+    });
   }
 
-  // Sắp xếp theo số lượng từ ghép giảm dần
+  // Sắp xếp theo số lượng từ ghép giảm dần (giữ Top 80 gốc từ vàng)
   families.sort((a, b) => b.compounds.length - a.compounds.length);
-  return families;
+  return families.slice(0, 80);
 }

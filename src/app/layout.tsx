@@ -9,9 +9,13 @@ const nunito = Nunito({
 });
 
 export const metadata: Metadata = {
-  title: "Thamie Vocab — Thamie Mavis Ecosystem",
+  title: "Thamie Vocab — THAMIEMAVIS ECOSYSTEM",
   description:
     "Học gốc từ tiếng Anh và từ ghép Oxford 3000 theo phương pháp Mavis: âm thanh bựa, tách mảnh Lego và câu chuyện ngữ cảnh.",
+  icons: {
+    icon: "/images/thamiemavis-logo.png",
+    apple: "/images/thamiemavis-logo.png",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
