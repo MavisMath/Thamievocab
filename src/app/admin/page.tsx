@@ -274,14 +274,12 @@ export default function AdminPage() {
       <header className="border-b border-[#E8D8C8] bg-[#FFFBF5]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex shrink-0 items-center justify-center rounded-2xl border border-[#E5A93C]/30 bg-gradient-to-br from-[#FFFDF9] to-[#F9EFE3] p-1.5 shadow-sm">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/images/thamiemavis-logo.png"
-                alt="ThamieMavis Logo"
-                className="h-9 w-9 object-contain"
-              />
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/images/thamiemavis-logo.png?v=6"
+              alt="ThamieMavis"
+              className="h-10 w-10 shrink-0 object-contain"
+            />
             <div>
               <span className="block text-base font-black text-[#3E2723]">
                 Thamie Vocab Admin
