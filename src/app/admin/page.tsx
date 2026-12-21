@@ -270,16 +270,16 @@ export default function AdminPage() {
     (stats?.customWordsCount ?? 0);
 
   return (
-    <div className="min-h-screen bg-[#FFFBF5] text-[#3E2723]">
-      <header className="border-b border-[#EFE4D6] bg-white">
+    <div className="min-h-screen bg-gradient-to-b from-[#FFFBF5] via-[#FDF6EC] to-[#FBF1E4] text-[#3E2723]">
+      <header className="border-b border-[#E8D8C8] bg-[#FFFBF5]/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#131722] p-1">
+            <div className="flex shrink-0 items-center justify-center rounded-2xl border border-[#E5A93C]/30 bg-gradient-to-br from-[#FFFDF9] to-[#F9EFE3] p-1.5 shadow-sm">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/images/thamiemavis-logo.png"
                 alt="ThamieMavis Logo"
-                className="h-full w-full object-contain"
+                className="h-9 w-9 object-contain"
               />
             </div>
             <div>

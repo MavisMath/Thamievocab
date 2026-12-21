@@ -23,20 +23,22 @@ body {
 }
 
 .btn-3d-cta {
-  background-color: #e5a93c;
+  background: linear-gradient(180deg, #f3be56 0%, #e5a93c 100%);
   color: #3e2723;
-  border: 2px solid #d19428;
-  border-bottom-width: 5px;
-  border-bottom-color: #b87e1b;
-  transition: transform 0.1s ease, border-bottom-width 0.1s ease, background-color 0.15s ease;
+  border: 1.5px solid #d99b2e;
+  border-bottom-width: 4px;
+  border-bottom-color: #c78a22;
+  box-shadow: 0 3px 10px rgba(229, 169, 60, 0.24);
+  transition: transform 0.1s ease, border-bottom-width 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btn-3d-cta:hover {
-  background-color: #ebb34d;
+  filter: brightness(1.04);
+  box-shadow: 0 5px 14px rgba(229, 169, 60, 0.34);
 }
 
 .btn-3d-cta:active {
-  transform: translateY(3px);
+  transform: translateY(2px);
   border-bottom-width: 2px;
 }
 

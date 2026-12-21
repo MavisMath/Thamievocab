@@ -81,23 +81,23 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#EFE4D6] bg-[#FFFBF5]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        {/* Trái: Logo ThamieMavis + tiêu đề */}
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#131722] p-1 shadow-xs">
+    <header className="sticky top-0 z-30 border-b border-[#E8D8C8] bg-[#FFFBF5]/85 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+        {/* Trái: Logo ThamieMavis tách nền + tiêu đề */}
+        <Link href="/" className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center justify-center rounded-2xl border border-[#E5A93C]/30 bg-gradient-to-br from-[#FFFDF9] to-[#F9EFE3] p-1.5 shadow-sm">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/images/thamiemavis-logo.png"
               alt="ThamieMavis Logo"
-              className="h-full w-full object-contain"
+              className="h-11 w-11 object-contain"
             />
           </div>
           <div className="leading-tight">
             <span className="block text-lg font-black tracking-tight text-[#3E2723]">
               Thamie Vocab
             </span>
-            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#D9777F]">
+            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#B8545D]">
               THAMIEMAVIS ECOSYSTEM
             </span>
           </div>
@@ -213,7 +213,7 @@ export function Header({
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 mt-2 w-80 rounded-3xl border-2 border-[#EADFD2] bg-white p-4 shadow-xl">
+              <div className="absolute right-0 mt-2.5 w-80 rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-4 shadow-[0_12px_32px_rgba(62,39,35,0.08)]">
                 {/* Thông tin tài khoản / Dùng thử */}
                 <div className="mb-3 border-b border-[#F4ECE1] pb-3">
                   {user ? (

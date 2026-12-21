@@ -746,7 +746,7 @@ export function ThamieVocabApp() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FFFBF5] text-[#3E2723]">
+    <div className="flex min-h-screen flex-col bg-gradient-to-b from-[#FFFBF5] via-[#FDF6EC] to-[#FBF1E4] text-[#3E2723]">
       <Header
         activeStage={activeStage}
         onSelectStage={handleSelectStage}
@@ -781,7 +781,7 @@ export function ThamieVocabApp() {
           )}
 
           {/* Thanh tiến độ tổng Oxford 3000 + Mục tiêu ngày + Bộ đếm ngược */}
-          <div className="mb-6 rounded-3xl border border-[#EFE4D6] bg-white p-5 shadow-xs">
+          <div className="mb-6 rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-5 shadow-[0_6px_20px_rgba(62,39,35,0.04)]">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-black text-[#3E2723]">
@@ -824,7 +824,7 @@ export function ThamieVocabApp() {
           </div>
 
           {/* Stage Banner + SRS Review CTA */}
-          <div className="mb-6 flex flex-col justify-between gap-4 rounded-3xl border border-[#EFE4D6] bg-white p-6 shadow-xs lg:flex-row lg:items-center">
+          <div className="mb-6 flex flex-col justify-between gap-4 rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-6 shadow-[0_6px_20px_rgba(62,39,35,0.04)] lg:flex-row lg:items-center">
             <div>
               <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#FDF1F2] px-3 py-1 text-xs font-extrabold text-[#D9777F]">
                 {activeStage === "roots" ? (
@@ -945,7 +945,7 @@ export function ThamieVocabApp() {
                           setActiveRootFamily(fam);
                         }
                       }}
-                      className="group flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-[#EADFD2] border-b-[5px] border-b-[#DCCBB8] bg-white p-6 transition-all hover:-translate-y-0.5 hover:border-[#E5A93C] hover:border-b-[#D19428]"
+                      className="group flex cursor-pointer flex-col justify-between rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-6 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#E5A93C]/60 hover:shadow-md"
                     >
                       <div>
                         <div className="mb-2 flex items-start justify-between gap-2">
@@ -953,18 +953,18 @@ export function ThamieVocabApp() {
                             <h2 className="text-2xl font-black tracking-tight text-[#3E2723] group-hover:text-[#C87D12]">
                               {fam.root}
                             </h2>
-                            <p className="text-sm font-bold text-[#D9777F]">
+                            <p className="text-sm font-bold text-[#B8545D]">
                               {fam.rootUnit.ipa}
                             </p>
                           </div>
                           {srsBadge ?? (
-                            <span className="rounded-full bg-[#FFF3DE] px-2.5 py-1 text-[11px] font-extrabold text-[#3E2723]">
+                            <span className="rounded-full bg-[#D9777F]/12 px-2.5 py-1 text-[11px] font-extrabold text-[#B8545D]">
                               {fam.compounds.length} từ ghép
                             </span>
                           )}
                         </div>
 
-                        <p className="mt-2.5 rounded-2xl border border-[#F4ECE1] bg-[#FFFBF5] px-3 py-2 text-base font-black text-[#3E2723]">
+                        <p className="mt-3 rounded-2xl bg-[#FAF3EA] px-3.5 py-2.5 text-base font-black text-[#3E2723]">
                           {fam.rootUnit.meaning}
                         </p>
                       </div>
@@ -1058,7 +1058,7 @@ export function ThamieVocabApp() {
               </div>
 
               {/* Bộ lọc 8 Chủ đề + Trạng thái + Tìm kiếm nhanh */}
-              <div className="mb-6 space-y-4 rounded-3xl border border-[#EFE4D6] bg-white p-5 shadow-xs">
+              <div className="mb-6 space-y-4 rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-5 shadow-[0_6px_20px_rgba(62,39,35,0.04)]">
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <div className="relative flex-1">
                     <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#3E2723]/45" />
@@ -1182,7 +1182,7 @@ export function ThamieVocabApp() {
                           setReviewQueue(null);
                           setSelectedId(item.id);
                         }}
-                        className="group flex cursor-pointer flex-col justify-between rounded-3xl border-2 border-[#EADFD2] border-b-[5px] border-b-[#DCCBB8] bg-white p-6 text-left transition-all hover:-translate-y-0.5 hover:border-[#E5A93C] hover:border-b-[#D19428] active:translate-y-0.5"
+                        className="group flex cursor-pointer flex-col justify-between rounded-3xl border border-[#EFE2D3] bg-[#FFFDF9] p-6 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#E5A93C]/60 hover:shadow-md"
                       >
                         <div>
                           <div className="mb-2 flex items-start justify-between gap-2">
@@ -1190,14 +1190,18 @@ export function ThamieVocabApp() {
                               <h2 className="text-2xl font-black tracking-tight text-[#3E2723] group-hover:text-[#C87D12]">
                                 {item.word}
                               </h2>
-                              <p className="text-sm font-bold text-[#D9777F]">
+                              <p className="text-sm font-bold text-[#B8545D]">
                                 {item.ipa}
                               </p>
                             </div>
-                            {renderSrsBadge(item.id)}
+                            {renderSrsBadge(item.id) ?? (
+                              <span className="rounded-full bg-[#D9777F]/12 px-2.5 py-1 text-[11px] font-extrabold text-[#B8545D]">
+                                {item.category}
+                              </span>
+                            )}
                           </div>
 
-                          <p className="mt-2 line-clamp-2 text-sm font-bold text-[#3E2723]/85">
+                          <p className="mt-3 line-clamp-2 rounded-2xl bg-[#FAF3EA] px-3.5 py-2.5 text-sm font-bold text-[#3E2723]">
                             {item.meaning}
                           </p>
                         </div>
