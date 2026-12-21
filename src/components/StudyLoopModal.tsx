@@ -6,7 +6,6 @@ import {
   BookOpen,
   CheckCircle2,
   HelpCircle,
-  KeyRound,
   Languages,
   Lightbulb,
   Loader2,
@@ -29,6 +28,7 @@ import {
   playLevelUp,
   playWrong,
 } from "@/utils/soundEffects";
+import { gradeTranslationLocally } from "@/utils/localGrader";
 
 interface StudyLoopModalProps {
   item: VocabItem;
@@ -74,6 +74,7 @@ interface GradeResult {
   score: number;
   feedbackVi: string;
   naturalSuggestion: string;
+  isLocal?: boolean;
 }
 
 function speakEnglish(text: string, rate: number = 0.9) {
@@ -270,7 +271,6 @@ export function StudyLoopModal({
   customMavisTip,
   onSaveCustomMavis,
   geminiApiKey,
-  onOpenSettings,
   onClose,
   onComplete,
 }: StudyLoopModalProps) {
@@ -305,15 +305,14 @@ export function StudyLoopModal({
   const [typedAnswer, setTypedAnswer] = useState("");
   const [fillSubmitted, setFillSubmitted] = useState(false);
 
-  // Step 5 / Review 3 state (2-way translation with Gemini)
+  // Step 5 / Review 3 state (0ms local grading + optional 5s AI grading)
   const [round5, setRound5] = useState<1 | 2>(1);
   const [translationInput, setTranslationInput] = useState("");
   const [isGrading, setIsGrading] = useState(false);
   const [gradeResult, setGradeResult] = useState<GradeResult | null>(null);
-  const [gradeError, setGradeError] = useState<{
-    code?: string;
-    message: string;
-  } | null>(null);
+  const [autoFallbackNotice, setAutoFallbackNotice] = useState<string | null>(
+    null
+  );
 
   const fullSentence = useMemo(
     () => item.contextSentence.replace("_____", item.answer),
@@ -440,23 +439,68 @@ export function StudyLoopModal({
     }
   };
 
-  const handleGradeTranslation = async (e: React.FormEvent) => {
+  const runLocalGrade = (notice?: string) => {
+    const trimmed = translationInput.trim();
+    if (!trimmed) return null;
+
+    const direction = !isReviewMode && round5 === 2 ? "vi-to-en" : "en-to-vi";
+    const expectedSentence =
+      direction === "en-to-vi" ? item.vietnameseTranslation : fullSentence;
+    const isExactPair =
+      direction === "en-to-vi" ||
+      item.reversePromptVi.trim() === item.vietnameseTranslation.trim();
+
+    const localRes = gradeTranslationLocally(
+      trimmed,
+      expectedSentence,
+      item.answer,
+      direction,
+      item.meaning,
+      isExactPair
+    );
+
+    setGradeResult(localRes);
+    setAutoFallbackNotice(notice ?? null);
+
+    if (localRes.isPass) {
+      playCorrect();
+    } else {
+      playWrong();
+      if (isReviewMode) {
+        setHadReviewMistake(true);
+      }
+    }
+    return localRes;
+  };
+
+  // Mặc định chấm tức thì 0ms trên client
+  const handleInstantLocalGrade = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!translationInput.trim()) return;
+    playClick();
+    runLocalGrade();
+  };
+
+  // Nút phụ: Nhờ AI nhận xét sâu (AbortController timeout tối đa 5 giây)
+  const handleAskAiFeedback = async () => {
     const trimmed = translationInput.trim();
     if (!trimmed) return;
     playClick();
 
     setIsGrading(true);
-    setGradeError(null);
-    setGradeResult(null);
+    setAutoFallbackNotice(null);
 
     const direction = !isReviewMode && round5 === 2 ? "vi-to-en" : "en-to-vi";
     const sourceText =
       !isReviewMode && round5 === 2 ? item.reversePromptVi : fullSentence;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
     try {
       const res = await fetch("/api/grade-translation", {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           ...(geminiApiKey ? { "x-gemini-api-key": geminiApiKey } : {}),
@@ -475,12 +519,7 @@ export function StudyLoopModal({
       };
 
       if (!res.ok) {
-        setGradeError({
-          code: data.error,
-          message:
-            data.message ??
-            "Không thể chấm điểm lúc này. Vui lòng kiểm tra lại API Key.",
-        });
+        runLocalGrade("Đã chấm tự động (chế độ nhanh)");
         return;
       }
 
@@ -489,6 +528,7 @@ export function StudyLoopModal({
         score: typeof data.score === "number" ? data.score : 0,
         feedbackVi: data.feedbackVi ?? "",
         naturalSuggestion: data.naturalSuggestion ?? "",
+        isLocal: false,
       };
       setGradeResult(result);
       if (result.isPass) {
@@ -500,10 +540,9 @@ export function StudyLoopModal({
         }
       }
     } catch {
-      setGradeError({
-        message: "Lỗi kết nối mạng tới máy chủ chấm điểm.",
-      });
+      runLocalGrade("Đã chấm tự động (chế độ nhanh)");
     } finally {
+      clearTimeout(timeoutId);
       setIsGrading(false);
     }
   };
@@ -532,7 +571,7 @@ export function StudyLoopModal({
       setRound5(1);
       setTranslationInput("");
       setGradeResult(null);
-      setGradeError(null);
+      setAutoFallbackNotice(null);
     }
   };
 
@@ -549,7 +588,7 @@ export function StudyLoopModal({
     if (next === 3) {
       setTranslationInput("");
       setGradeResult(null);
-      setGradeError(null);
+      setAutoFallbackNotice(null);
     }
   };
 
@@ -906,13 +945,13 @@ export function StudyLoopModal({
           )}
 
           {isReviewMode && reviewStep === 3 && (
-            <form onSubmit={handleGradeTranslation} className="space-y-5">
+            <form onSubmit={handleInstantLocalGrade} className="space-y-5">
               <div>
                 <h3 className="text-xl font-black text-[#3E2723]">
                   Ôn tập 3/3: Dịch câu ngắn
                 </h3>
                 <p className="mt-1 text-sm font-semibold text-[#3E2723]/75">
-                  Dịch câu tiếng Anh sau sang tiếng Việt để hoàn tất bài kiểm tra ôn tập.
+                  Dịch câu tiếng Anh sau sang tiếng Việt để hoàn tất bài kiểm tra ôn tập (chấm tức thì 0 giây).
                 </p>
               </div>
 
@@ -930,61 +969,39 @@ export function StudyLoopModal({
                 className="w-full rounded-2xl border-2 border-[#E6D6C3] bg-white px-4 py-3 text-base font-bold text-[#3E2723] placeholder:text-[#3E2723]/40 focus:border-[#E5A93C] focus:outline-none"
               />
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    playClick();
-                    onOpenSettings();
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-extrabold text-[#3E2723]/65 hover:text-[#D9777F]"
+                  disabled={isGrading || !translationInput.trim()}
+                  onClick={handleAskAiFeedback}
+                  className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black disabled:opacity-50"
                 >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span>
-                    {geminiApiKey ? "Đổi Gemini API Key" : "Nhập Gemini API Key"}
-                  </span>
+                  {isGrading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                      <span>AI đang nhận xét...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
+                      <span>Nhờ AI nhận xét câu dịch của tôi</span>
+                    </>
+                  )}
                 </button>
 
                 <button
                   type="submit"
-                  disabled={isGrading || !translationInput.trim()}
-                  className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-3 text-sm font-black disabled:opacity-50"
+                  disabled={!translationInput.trim()}
+                  className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-2.5 text-sm font-black disabled:opacity-50"
                 >
-                  {isGrading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Đang chấm...</span>
-                    </>
-                  ) : (
-                    <span>Chấm điểm AI</span>
-                  )}
+                  <span>Kiểm tra ngay</span>
                 </button>
               </div>
 
-              {gradeError && (
-                <div className="space-y-2 rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] p-4 text-xs font-bold text-[#B84650]">
-                  <p>{gradeError.message}</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        onOpenSettings();
-                      }}
-                      className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black"
-                    >
-                      <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
-                      <span>Mở Cài đặt Key</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleFinishSession(!hadReviewMistake)}
-                      className="cursor-pointer rounded-full border border-[#EADFD2] bg-white px-3.5 py-1.5 text-xs font-black text-[#3E2723]"
-                    >
-                      Hoàn tất ôn tập (không dùng AI)
-                    </button>
-                  </div>
-                </div>
+              {autoFallbackNotice && (
+                <p className="text-xs font-extrabold text-[#C87D12]">
+                  {autoFallbackNotice}
+                </p>
               )}
 
               {gradeResult && (
@@ -1014,7 +1031,7 @@ export function StudyLoopModal({
                   </p>
                   {gradeResult.naturalSuggestion && (
                     <p className="text-sm font-semibold text-[#3E2723]/85">
-                      <span className="font-extrabold">Gợi ý: </span>
+                      <span className="font-extrabold">Đáp án mẫu: </span>
                       {gradeResult.naturalSuggestion}
                     </p>
                   )}
@@ -1705,7 +1722,7 @@ export function StudyLoopModal({
           )}
 
           {!isReviewMode && step === 5 && (
-            <form onSubmit={handleGradeTranslation} className="space-y-5">
+            <form onSubmit={handleInstantLocalGrade} className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xl font-black text-[#3E2723]">
@@ -1714,7 +1731,7 @@ export function StudyLoopModal({
                   <p className="mt-0.5 text-sm font-semibold text-[#3E2723]/75">
                     {round5 === 1
                       ? "Vòng 5.1 (Anh → Việt): Dịch câu tiếng Anh chứa từ vừa học sang tiếng Việt."
-                      : `Vòng 5.2 (Việt → Anh): Dịch câu tiếng Việt mới sang tiếng Anh có dùng từ "${item.answer}".`}
+                      : `Vòng 5.2 (Việt → Anh): Dịch câu tiếng Việt sang tiếng Anh có dùng từ "${item.answer}".`}
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF1F2] px-3 py-1 text-xs font-black text-[#D9777F]">
@@ -1753,55 +1770,39 @@ export function StudyLoopModal({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    playClick();
-                    onOpenSettings();
-                  }}
-                  className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-extrabold text-[#3E2723]/65 hover:text-[#D9777F]"
+                  disabled={isGrading || !translationInput.trim()}
+                  onClick={handleAskAiFeedback}
+                  className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  <span>
-                    {geminiApiKey ? "Đổi Gemini API Key" : "Nhập Gemini API Key"}
-                  </span>
+                  {isGrading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" />
+                      <span>AI đang nhận xét...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-[#E5A93C]" />
+                      <span>Nhờ AI nhận xét câu dịch của tôi</span>
+                    </>
+                  )}
                 </button>
 
                 <button
                   type="submit"
-                  disabled={isGrading || !translationInput.trim()}
-                  className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-3 text-sm font-black disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={!translationInput.trim()}
+                  className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-6 py-2.5 text-sm font-black disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {isGrading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Đang chấm bằng AI...</span>
-                    </>
-                  ) : (
-                    <span>Chấm điểm AI</span>
-                  )}
+                  <span>Kiểm tra ngay</span>
                 </button>
               </div>
 
-              {gradeError && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F2D2D5] bg-[#FDF1F2] p-4 text-sm font-bold text-[#B84650]">
-                  <span>{gradeError.message}</span>
-                  {(gradeError.code === "MISSING_API_KEY" ||
-                    gradeError.code === "GEMINI_API_ERROR") && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        onOpenSettings();
-                      }}
-                      className="btn-3d-surface inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-2 text-xs font-black"
-                    >
-                      <KeyRound className="h-3.5 w-3.5 text-[#E5A93C]" />
-                      <span>Mở Cài đặt Key</span>
-                    </button>
-                  )}
-                </div>
+              {autoFallbackNotice && (
+                <p className="text-xs font-extrabold text-[#C87D12]">
+                  {autoFallbackNotice}
+                </p>
               )}
 
               {gradeResult && (
@@ -1840,7 +1841,7 @@ export function StudyLoopModal({
                   {gradeResult.naturalSuggestion && (
                     <p className="text-sm font-semibold text-[#3E2723]/85">
                       <span className="font-extrabold text-[#3E2723]">
-                        Gợi ý tự nhiên:{" "}
+                        {gradeResult.isLocal ? "Đáp án mẫu: " : "Gợi ý tự nhiên: "}
                       </span>
                       {gradeResult.naturalSuggestion}
                     </p>
@@ -1856,7 +1857,7 @@ export function StudyLoopModal({
                             setRound5(2);
                             setTranslationInput("");
                             setGradeResult(null);
-                            setGradeError(null);
+                            setAutoFallbackNotice(null);
                           }}
                           className="btn-3d-cta inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-black"
                         >

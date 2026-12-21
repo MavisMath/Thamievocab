@@ -87,7 +87,7 @@ Trả về DUY NHẤT JSON hợp lệ theo schema:
 
   try {
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
         apiKey
       )}`,
       {
@@ -95,6 +95,7 @@ Trả về DUY NHẤT JSON hợp lệ theo schema:
         headers: {
           "Content-Type": "application/json",
         },
+        signal: AbortSignal.timeout(4500),
         body: JSON.stringify({
           contents: [
             {
